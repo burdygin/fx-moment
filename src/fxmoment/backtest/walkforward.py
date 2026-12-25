@@ -73,7 +73,9 @@ def split_for_date(
     last = splits[-1]
     if index is None:
         return last
-    test_start = last.test_end + pd.Timedelta(days=1)
+    # test_end — конец дня (23:59:59): без normalize живое окно начиналось бы в 23:59:59 1 июля, поиск
+    # перескакивал бы этот день, и обучение среза кончалось бы на день позже, чем у полного прогона
+    test_start = last.test_end.normalize() + pd.Timedelta(days=1)
     train_pos = index.searchsorted(test_start) - purge_days - 1
     if train_pos < 0:
         raise ValueError("недостаточно истории для живого окна")
