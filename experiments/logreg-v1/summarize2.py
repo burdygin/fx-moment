@@ -1,8 +1,8 @@
-iimport pathlib as _pl
+import pathlib as _pl
 HERE = _pl.Path(__file__).resolve().parent
 OUT = HERE / "results"
 OUT.mkdir(exist_ok=True)
-mport pandas as pd, glob, csv, sys
+import pandas as pd, glob, csv, sys
 E = str(OUT) + "/"
 hdr=None; rows=[]
 for f in sorted(glob.glob(E+"g2_*.csv")):
