@@ -1,6 +1,6 @@
 """Те же правила тем же кодом на рядах без закономерности (ADR-0014).
 
-    uv run python experiments/null-calibration/run.py <историй каждого вида> <процессов> <выход.csv>
+    uv run python experiments/null-calibration/run.py <историй каждого вида> <процессов> <выход.csv> [первое число]
 
 Строка kind=real — настоящий ряд, контроль опубликованных чисел."""
 from __future__ import annotations
@@ -98,7 +98,8 @@ def history(kind: str, seed: int) -> list[dict]:
 
 def main() -> None:
     n, jobs, path = int(sys.argv[1]), int(sys.argv[2]), Path(sys.argv[3])
-    todo = [("real", 0)] + [(k, s) for s in range(n) for k in ("day", "block")]
+    first = int(sys.argv[4]) if len(sys.argv) > 4 else 0  # части одного расчёта на разных машинах
+    todo = [("real", 0)] + [(k, s) for s in range(first, first + n) for k in ("day", "block")]
     done: list[dict] = []
     with ProcessPoolExecutor(jobs) as pool:
         futs = {pool.submit(history, *t): t for t in todo}
