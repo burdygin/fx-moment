@@ -91,3 +91,11 @@ def test_summary_pools_hit_and_base_by_events():
     assert abs(row["lift_mean_pooled"] - 1.6) < 1e-12
     assert abs(row["share_lift_mean_lt_1"] - 0.5) < 1e-12  # из двух окон с событиями
     assert BacktestResult(pd.DataFrame(), pd.DataFrame(rows), pd.DataFrame()).summary(h=5).empty
+
+
+def test_buy_now_tolerance_forgives_a_small_drop():
+    """Допуск смягчает «сейчас выгодно»: падение на 10 бп при допуске 25 бп — попадание, на 40 бп — нет."""
+    for drop_bps, hit in ((10, 1.0), (40, 0.0)):
+        rate = pd.Series([100.0] + [100.0 * (1 - drop_bps / 1e4)] * 5)
+        for mode in ("min", "mean", "end"):
+            assert labels.hit_buy_now(rate, 5, 25.0, mode).iloc[0] == hit, (drop_bps, mode)
