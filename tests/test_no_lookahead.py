@@ -9,6 +9,7 @@ import pandas as pd
 
 from fxmoment import metrics
 from fxmoment.backtest import make_splits, run_backtest, signals_as_of, split_for_date
+from fxmoment.data.store import load_panel
 from fxmoment.indicators import ALL_INDICATORS, Level
 from fxmoment.metrics import TRUNC_COLUMNS
 
@@ -65,7 +66,8 @@ def test_signals_as_of_equals_full_run_with_bounds(panel):
     kw = dict(corridors=CORRIDORS, indicators=ALL_INDICATORS, analysis_start="2017-03-01", splits=splits)
     full = run_backtest(panel, horizons=(5,), bounds=band, **kw)
     plain = run_backtest(panel, horizons=(5,), **kw)
-    t = splits[1].test_end
+    # даты сигналов полуночные: с 23:59:59 сравнение было бы пустым
+    t = splits[1].test_end.normalize()
     state = signals_as_of(panel, t, bounds=band, **kw)
     fired = state[state["signal"]]
     expect = full.signals[full.signals["date"] == t]
@@ -154,7 +156,8 @@ def test_live_split_after_last_window(panel):
     date = idx[-1]
     assert date > splits[-1].test_end
     live = split_for_date(splits, date, idx, purge_days=20)
-    assert live.id == len(splits) and live.test_start == splits[-1].test_end + pd.Timedelta(days=1)
+    assert live.id == len(splits)
+    assert live.test_start == splits[-1].test_end.normalize() + pd.Timedelta(days=1)
     assert idx.get_loc(live.train_end) == idx.searchsorted(live.test_start) - 21
     assert split_for_date(splits, date).id == splits[-1].id  # без индекса — параметры последнего окна
     state = signals_as_of(
@@ -185,3 +188,15 @@ def test_signals_as_of_equals_full_run_with_signal_source(panel):
                 & (full.calibration["split"] == r.split)
             ]
             assert json.loads(cal["params"].iloc[0]) == json.loads(r.params)
+
+
+def test_live_split_matches_full_run_on_every_date():
+    """Срез на дату T видит те же границы обучения, что полный прогон, и в первые 59 дней полугодия,
+    пока его тестовое окно ещё не создано. Проверяются все даты на настоящей оси публикации."""
+    idx = load_panel().loc["2018-01-01":"2026-06-30"].index
+    full = make_splits(idx)
+    for date in idx[idx >= full[1].test_start]:
+        past = idx[idx <= date]
+        want = split_for_date(full, date, idx)
+        got = split_for_date(make_splits(past), date, past)
+        assert (got.test_start, got.train_end) == (want.test_start, want.train_end), date

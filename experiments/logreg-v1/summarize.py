@@ -1,10 +1,10 @@
 import pandas as pd, glob, numpy as np
-E = str(OUT) + "/"
 import csv
 import pathlib as _pl
 HERE = _pl.Path(__file__).resolve().parent
 OUT = HERE / "results"
 OUT.mkdir(exist_ok=True)
+E = str(OUT) + "/"
 hdr = open(E+"grid2.csv").readline().strip().split(",")
 rows=[]
 for f in glob.glob(E+"grid*.csv"):

@@ -287,3 +287,26 @@ def test_paired_comparison_by_window_uses_fewer_blocks_and_wider_interval():
     assert {"better", "better_by_window", "diff_ci_lo_by_window"} <= set(cmp_.columns)
     with pytest.raises(ValueError):
         analysis.paired_pooled_comparison(matrix(0.0), matrix(0.0), block="corridor")
+
+
+def test_paired_comparison_resamples_both_runs_together():
+    """Второй прогон отличается от первого на постоянную выгоду. При парных блоках разница одна и та же
+    в каждой выборке, и интервал сжимается в точку; при независимых выборках он был бы широким."""
+    base = pd.DataFrame(
+        {
+            "indicator": "x",
+            "corridor": "KZT",
+            "split": range(11),
+            "window": [f"w{i}" for i in range(11)],
+            "h": analysis.CALIBRATION_H,
+            "tol_bps": analysis.PRIMARY_TOL_BPS,
+            "n_scored": 10,
+            "hit_mean": 0.5,
+            "base_mean": 0.5,
+            "benefit_excess_bps": [100.0 * i for i in range(11)],
+        }
+    )
+    other = base.assign(benefit_excess_bps=base["benefit_excess_bps"] + 7.0)
+    row = analysis.paired_pooled_comparison(base, other, n_boot=200, block="split").iloc[0]
+    assert row["diff_benefit"] == pytest.approx(7.0)
+    assert row["diff_benefit_ci_lo"] == pytest.approx(7.0) and row["diff_benefit_ci_hi"] == pytest.approx(7.0)
