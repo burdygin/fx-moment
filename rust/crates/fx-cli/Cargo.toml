@@ -1,0 +1,23 @@
+[package]
+name = "fx-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fx-domain.workspace = true
+fx-eval.workspace = true
+fx-indicators.workspace = true
+fx-backtest.workspace = true
+fx-io.workspace = true
+fx-policy.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[[bin]]
+name = "fxm"
+path = "src/main.rs"
+
+[lints]
+workspace = true
