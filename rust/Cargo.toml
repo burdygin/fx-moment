@@ -1,0 +1,41 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[workspace.dependencies]
+fx-domain = { path = "crates/fx-domain" }
+fx-io = { path = "crates/fx-io" }
+fx-indicators = { path = "crates/fx-indicators" }
+fx-eval = { path = "crates/fx-eval" }
+fx-backtest = { path = "crates/fx-backtest" }
+fx-policy = { path = "crates/fx-policy" }
+csv = "1.4"
+jiff = { version = "0.2", default-features = false, features = ["std"] }
+serde_json = "1"
+thiserror = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+debug = false
+
+[profile.dev]
+debug = 0
+
+# Тесты и parity гоняют полный прогон: без оптимизации он долгий.
+[profile.dev.package."*"]
+opt-level = 2
