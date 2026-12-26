@@ -21,6 +21,13 @@ MIN_EVENTS = 300
 FIXED = "FINAL_lr_exAll_gate0.3_fpw2"
 
 
+def load(path: str) -> pd.DataFrame:
+    """Строки стенда из вывода fxm null; имя варианта — без приставки «stand:»."""
+    df = pd.read_csv(path)
+    df = df[df["rule"].str.startswith("stand:")]
+    return df.assign(rule=df["rule"].str.removeprefix("stand:"))
+
+
 def candidates(real: pd.DataFrame) -> list[str]:
     """Опубликованные варианты первой волны, которые умеет fxm null, без календаря."""
     published = set(pd.read_csv(ROOT / "experiments/logreg-v1/results/all_results.csv")["name"])
@@ -38,9 +45,9 @@ def best(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def main() -> None:
-    real = pd.read_csv(sys.argv[1])
+    real = load(sys.argv[1])
     names = candidates(real)
-    null = pd.concat([pd.read_csv(p) for p in sys.argv[2:]], ignore_index=True)
+    null = pd.concat([load(p) for p in sys.argv[2:]], ignore_index=True)
     if null.duplicated(["kind", "seed", "rule"]).any():
         raise SystemExit("истории повторяются между частями")
     got = null[null["rule"].isin([*names, FIXED])].groupby(["kind", "seed"]).size()

@@ -50,4 +50,6 @@ uv run python experiments/null-calibration/best_day.py           # выбор ч
 uv run python experiments/null-calibration/run.py 50 8 out-0.csv 0     # истории 0–49, 8 процессов
 ```
 
+На Rust та же проверка идёт во много раз быстрее: `fxm null` ([rust/](../../rust/README.md)).
+
 Все 400 историй — четыре запуска с первым числом 0, 50, 100 и 150, на восьми потоках примерно по часу с четвертью. Считали в Colab на коде `e8a1181`; строка настоящего ряда в каждой части повторила опубликованные числа. Истории лежат в [histories.csv](results/histories.csv), свод — в [summary.csv](results/summary.csv).
