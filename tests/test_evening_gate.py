@@ -113,3 +113,36 @@ def test_estimate_quality_is_perfect_when_the_move_is_the_fixing_change(panel):
     noise["delta"] = np.zeros(len(noise))
     empty = evening.estimate_quality(rate, noise, since=str(rate.index[100].date()))
     assert np.isnan(empty["est_corr"])  # постоянная оценка не коррелирует ни с чем
+
+
+def test_estimate_quality_and_table_respect_until_upper_bound(panel):
+    """Данные после `until` (конца периода оценки) не входят ни в `estimate_quality`, ни в сводку."""
+    rate = panel["TJS"].dropna()
+    since = rate.index[100]
+    until = rate.index[300]
+    moves = pd.DataFrame({"delta": (rate.shift(-1) / rate - 1)}, index=rate.index).dropna()
+    base = evening.estimate_quality(rate, moves, since=since, until=until)
+    # портим курсы и вечерние сдвиги строго после `until` — на `est_*` это не должно влиять
+    spoiled_rate = rate.copy()
+    spoiled_rate.loc[spoiled_rate.index > until] *= 10.0
+    spoiled_moves = moves.copy()
+    spoiled_moves.loc[spoiled_moves.index > until, "delta"] = -0.9
+    after = evening.estimate_quality(spoiled_rate, spoiled_moves, since=since, until=until)
+    assert base["est_n"] == after["est_n"] == len(rate.loc[since:until]) - 1
+    assert base["est_corr"] == pytest.approx(after["est_corr"])
+    assert base["est_mae_bps"] == pytest.approx(after["est_mae_bps"])
+
+    bars = make_forts(panel.index, drift=0.2)
+    spoiled_bars = bars.copy()
+    spoiled_bars.loc[
+        spoiled_bars["begin"] > until + pd.Timedelta(hours=23), ["open", "high", "low", "close"]
+    ] *= 5.0
+    decided = pd.DataFrame(
+        {"date": panel.index[200:220], "corridor": "TJS", "decision": "sent", "push_scenario": BUY_NOW}
+    )
+    t1 = evening.evening_gate_table(decided, panel, bars, anchor_hours=(15,), since=since, until=until)
+    t2 = evening.evening_gate_table(
+        decided, panel.assign(TJS=spoiled_rate), spoiled_bars, anchor_hours=(15,), since=since, until=until
+    )
+    cols = ["corridor", "group", "est_n", "est_corr", "est_mae_bps", "move_mean_abs_bps"]
+    pd.testing.assert_frame_equal(t1[cols], t2[cols])

@@ -61,3 +61,33 @@ def test_stream_pushes_are_a_separate_source(panel):
     table = execution.execution_survival_table(signals, decided, panel, {})
     stream = table[(table["source"] == execution.STREAM_LABEL) & (table["corridor"] == "TJS")]
     assert len(stream) == 1 and stream.iloc[0]["n"] == 5
+
+
+def test_spread_samples_respects_until_upper_bound():
+    """Данные после `until` (конца периода оценки) не должны попадать в распределение спредов."""
+    idx = pd.bdate_range("2021-01-04", "2021-09-30")
+    cbr = pd.Series(10.0, index=idx)
+    panel = pd.DataFrame({"CNY": cbr}, index=idx)
+    # часовые бары с известным закрытием: до 30.06 расхождение +10 бп, после — +5000 бп
+    bar_idx = idx + pd.Timedelta(hours=18)
+    close = np.where(idx <= "2021-06-30", 10.01, 15.0)
+    bar_panel = pd.DataFrame({"CNY": close}, index=bar_idx)
+    cut = pd.Timestamp("2021-06-30 23:59:59")
+    s = execution.spread_samples(panel, bar_panel, "CNY", since="2021-01-01", until=cut)
+    assert len(s) > 100
+    assert s.index.max() <= pd.Timestamp("2021-06-30")
+    assert s.max() == pytest.approx(10.0, abs=1e-6)
+
+
+def test_centered_spread_noise_keeps_expected_benefit_and_p90_reduces_it(panel):
+    """Симметричный и правоскошенный шум спреда с нулевым средним не меняет ожидаемую выгоду
+    (без вклада выпуклости 1/(1+ε)), а точка девятого дециля p90 выгоду уменьшает."""
+    signals = _level_signals(panel)
+    sym = np.tile([-100.0, 0.0, 100.0], 100)
+    skewed = np.concatenate([np.full(200, 2.0), np.full(60, 40.0), np.full(40, 350.0)])
+    for arr in (sym, skewed):
+        table = execution.execution_survival_table(signals, None, panel, {"CNY": pd.Series(arr)})
+        row = table[(table["corridor"] == "TJS") & (table["source"] == "level")].iloc[0]
+        assert row["benefit_fwd_exec_bps"] == pytest.approx(row["benefit_fwd_bps"], abs=1e-9)
+        assert row["spread_p90_dev_bps"] > 0
+        assert row["benefit_fwd_at_p90_spread_bps"] < row["benefit_fwd_bps"]

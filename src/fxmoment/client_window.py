@@ -210,6 +210,12 @@ def _bps(numerator: pd.Series, denominator: pd.Series) -> pd.Series:
     return (numerator / denominator - 1.0) * 1e4
 
 
+def _log_bps(numerator: pd.Series, denominator: pd.Series) -> pd.Series:
+    """Симметричная логарифмическая мера выгоды, `ln(a / b) · 10⁴`: в отличие от `(a / b − 1) · 10⁴`
+    не страдает от смещения Дженсена при высокой волатильности и удовлетворяет `f(a, b) = −f(b, a)`."""
+    return np.log(numerator / denominator) * 1e4
+
+
 def _block_ci(
     values: pd.Series, blocks: pd.Series, reps: int = BOOTSTRAP_REPS, seed: int = 0
 ) -> tuple[float, float]:
@@ -253,7 +259,12 @@ def summarize(
 ) -> pd.DataFrame:
     """Сводка «коридор × семейство × портрет × стратегия» плюс строки `all` по коридорам и по портретам
     внутри семейства (семейства не смешиваются: у них разная привычка). `benefit_vs_habit_bps` —
-    насколько курс стратегии ниже курса привычки; `oracle_share` — доля выигрыша оракула над случайным
+    насколько курс стратегии ниже курса привычки `(r_habit / r_strat − 1) · 10⁴`; рядом стоит
+    симметричная логарифмическая мера `*_log_bps = ln(r_habit / r_strat) · 10⁴`. Из-за выпуклости
+    `1/x` (неравенство Дженсена) при крупных скачках курса (2022) арифметическая мера даёт
+    `E[a/b − 1] > 0` и `E[b/a − 1] > 0` одновременно — поэтому `habit` обгоняет `random`, и `random`
+    одновременно обгоняет `habit`; логарифмическая мера антисимметрична и снимает это смещение.
+    `oracle_share` — доля выигрыша оракула над случайным
     днём, взятая стратегией (по суммам); `share_shifted` — доля окон, где стратегия увела перевод с дня
     привычки по своему сигналу (`_shifted`); `benefit_when_shifted_bps` — выгода против привычки в этих
     окнах; `regret_share` — доля окон, где стратегия хуже привычки больше чем на допуск;
@@ -276,9 +287,12 @@ def summarize(
                     r = w[f"rate_{name}"]
                     vs_habit = _bps(w["rate_habit"], r)
                     vs_random = _bps(w["rate_random"], r)
+                    vs_habit_log = _log_bps(w["rate_habit"], r)
+                    vs_random_log = _log_bps(w["rate_random"], r)
                     is_random = name == "random"
                     shifted = _shifted(w, name)
                     lo_h, hi_h = _block_ci(vs_habit, w["month"], reps=reps)
+                    lo_hl, hi_hl = _block_ci(vs_habit_log, w["month"], reps=reps)
                     lo_r, hi_r = _block_ci(vs_random, w["month"], reps=reps)
                     if shifted.any():
                         lo_s, hi_s = _block_ci(vs_habit[shifted], w.loc[shifted, "month"], reps=reps)
@@ -296,12 +310,19 @@ def summarize(
                             "benefit_vs_habit_bps": float(vs_habit.mean()),
                             "benefit_vs_habit_ci_lo": lo_h,
                             "benefit_vs_habit_ci_hi": hi_h,
+                            "benefit_vs_habit_log_bps": float(vs_habit_log.mean()),
+                            "benefit_vs_habit_log_ci_lo": lo_hl,
+                            "benefit_vs_habit_log_ci_hi": hi_hl,
                             "benefit_vs_random_bps": float(vs_random.mean()),
                             "benefit_vs_random_ci_lo": lo_r,
                             "benefit_vs_random_ci_hi": hi_r,
+                            "benefit_vs_random_log_bps": float(vs_random_log.mean()),
                             "oracle_share": float(vs_random.sum() / gain) if gain > 0 else np.nan,
                             "share_shifted": np.nan if is_random else float(shifted.mean()),
                             "benefit_when_shifted_bps": float(vs_habit[shifted].mean())
+                            if shifted.any()
+                            else np.nan,
+                            "benefit_when_shifted_log_bps": float(vs_habit_log[shifted].mean())
                             if shifted.any()
                             else np.nan,
                             "benefit_when_shifted_ci_lo": lo_s,

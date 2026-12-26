@@ -33,7 +33,10 @@ class LearnedMinimum(Indicator):
         min_pos_rate: float = 0.25,
         rearm: int = 5,
         seed: int = 0,
+        val_purge: int = 0,
     ) -> None:
+        if val_purge < 0:
+            raise ValueError("val_purge не может быть отрицательным")
         super().__init__(
             h=h,
             tol_bps=tol_bps,
@@ -44,6 +47,8 @@ class LearnedMinimum(Indicator):
             rearm=rearm,
             seed=seed,
         )
+        if val_purge != 0:
+            self.params["val_purge"] = val_purge
         self.h = h
         self.tol_bps = tol_bps
         self.gate_window = gate_window
@@ -52,6 +57,7 @@ class LearnedMinimum(Indicator):
         self.min_pos_rate = min_pos_rate
         self.rearm = rearm
         self.seed = seed
+        self.val_purge = val_purge
         self.model_: HistGradientBoostingClassifier | None = None
         self.threshold_: float = 1.0
         self.fitted_: bool = False
@@ -109,8 +115,13 @@ class LearnedMinimum(Indicator):
             return self
         w = np.where(y.to_numpy() == 1, 1.0, self.fp_cost)
         cut = int(len(x) * 0.8)
-        model = self._new_model().fit(x.iloc[:cut], y.iloc[:cut], sample_weight=w[:cut])
-        self.train_rows_ = cut
+        tr_end = cut - self.val_purge
+        if tr_end <= 0 or y.iloc[:tr_end].nunique() < 2:
+            self.model_ = None
+            self.threshold_ = 1.0
+            return self
+        model = self._new_model().fit(x.iloc[:tr_end], y.iloc[:tr_end], sample_weight=w[:tr_end])
+        self.train_rows_ = tr_end
         self.train_corridors_ = 1
         p_val = model.predict_proba(x.iloc[cut:])[:, 1]
         val_idx = x.index[cut:]
@@ -205,9 +216,17 @@ class LearnedMinimumPooled(LearnedMinimum):
             return self
         cut = int(len(x_own) * 0.8)
         cut_date = x_own.index[cut]  # первая дата валидации своего коридора
-        x_tr = pd.concat([xs[c][xs[c].index < cut_date] for c in xs])
-        y_tr = pd.concat([ys[c][ys[c].index < cut_date] for c in ys])
-        if y_tr.nunique() < 2:
+        if self.val_purge > 0:
+            tr_last = cut - self.val_purge - 1
+            if tr_last < 0:
+                return self
+            tr_cutoff = x_own.index[tr_last]
+            x_tr = pd.concat([xs[c][xs[c].index <= tr_cutoff] for c in xs])
+            y_tr = pd.concat([ys[c][ys[c].index <= tr_cutoff] for c in ys])
+        else:
+            x_tr = pd.concat([xs[c][xs[c].index < cut_date] for c in xs])
+            y_tr = pd.concat([ys[c][ys[c].index < cut_date] for c in ys])
+        if not len(x_tr) or y_tr.nunique() < 2:
             return self
         w = np.where(y_tr.to_numpy() == 1, 1.0, self.fp_cost)
         model = self._new_model().fit(x_tr, y_tr, sample_weight=w)

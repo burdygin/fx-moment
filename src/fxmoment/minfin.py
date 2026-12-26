@@ -38,6 +38,9 @@ COLUMNS = [
     "lift_mean",
     "lift_ci_lo",
     "lift_ci_hi",
+    "hit_excess_diff",
+    "hit_excess_diff_ci_lo",
+    "hit_excess_diff_ci_hi",
     "benefit_fwd_bps",
     "benefit_random_day_bps",
     "benefit_excess_bps",
@@ -211,6 +214,9 @@ def regime_table(
                         "lift_mean": lift,
                         "lift_ci_lo": lift_lo,
                         "lift_ci_hi": lift_hi,
+                        "hit_excess_diff": np.nan,
+                        "hit_excess_diff_ci_lo": np.nan,
+                        "hit_excess_diff_ci_hi": np.nan,
                         "benefit_fwd_bps": float(bfs.mean()) if len(bfs) else np.nan,
                         "benefit_random_day_bps": bf_base,
                         "benefit_excess_bps": float(excess.mean()) if len(excess) else np.nan,
@@ -258,6 +264,9 @@ def _pooled_rows(rows: pd.DataFrame, pooled: dict[tuple[str, str], list[pd.Serie
                     "lift_mean": hit / base if hit == hit and base and base > 0 else np.nan,
                     "lift_ci_lo": (hlo + base) / base if hlo == hlo and base else np.nan,
                     "lift_ci_hi": (hhi + base) / base if hhi == hhi and base else np.nan,
+                    "hit_excess_diff": np.nan,
+                    "hit_excess_diff_ci_lo": np.nan,
+                    "hit_excess_diff_ci_hi": np.nan,
                     "benefit_fwd_bps": np.nan,
                     "benefit_random_day_bps": np.nan,
                     "benefit_excess_bps": float(excess.mean()) if len(excess) else np.nan,
@@ -277,9 +286,7 @@ def _diff_between(
     if len(a) < 5 or len(b) < 5:
         return (np.nan, np.nan, np.nan)
     rng = np.random.default_rng(seed)
-    blocks = [
-        [g.to_numpy() for _, g in v.groupby(v.index.to_period("M"))] for v in (a, b)
-    ]
+    blocks = [[g.to_numpy() for _, g in v.groupby(v.index.to_period("M"))] for v in (a, b)]
     draws = np.empty(n_boot)
     for i in range(n_boot):
         means = []
@@ -317,11 +324,14 @@ def _diff_rows(pooled: dict[tuple[str, str], list[pd.Series]]) -> pd.DataFrame:
                     "regime": f"{regime}−buy",
                     "days": 0,
                     "events": 0,
-                    "hit_mean": hd,
+                    "hit_mean": np.nan,
                     "base_mean": np.nan,
                     "lift_mean": np.nan,
-                    "lift_ci_lo": hlo,
-                    "lift_ci_hi": hhi,
+                    "lift_ci_lo": np.nan,
+                    "lift_ci_hi": np.nan,
+                    "hit_excess_diff": hd,
+                    "hit_excess_diff_ci_lo": hlo,
+                    "hit_excess_diff_ci_hi": hhi,
                     "benefit_fwd_bps": np.nan,
                     "benefit_random_day_bps": np.nan,
                     "benefit_excess_bps": d,

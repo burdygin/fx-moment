@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from fxmoment import client_window as cw
 from fxmoment.backtest.walkforward import Split
@@ -158,3 +159,27 @@ def test_accelerate_family_habit_is_window_end_and_push_only_brings_forward() ->
         cw.Persona(20, habit_day=10)
     with pytest.raises(ValueError):
         cw.Persona(5)
+
+
+def test_log_measure_is_antisymmetric_under_high_volatility() -> None:
+    """При сильной волатильности арифметические бп `(a/b - 1)` дают парадокс Дженсена: `habit`
+    обгоняет `random`, и `random` одновременно обгоняет `habit`. Логарифмическая мера `ln(a/b)`
+    строго антисимметрична."""
+    idx = pd.bdate_range("2022-01-03", periods=260, name="pub_date")
+    # чередуем сильный рост и падение внутри месяцев (±25 %): оба арифметических отношения > 1
+    vals = np.where((np.arange(len(idx)) // 3) % 2 == 0, 100.0, 130.0)
+    panel = pd.DataFrame({"TJS": vals}, index=idx)
+    persona = cw.Persona(5, wait_days=10)
+    splits = [Split(0, idx[0], idx[0], idx[-1])]
+    table = cw.window_table(panel, splits, None, corridors=("TJS",), persona_list=[persona])
+    summary = cw.summarize(table, reps=100)
+    s = summary[(summary["corridor"] == "TJS") & (summary["persona"] == "all")].set_index("strategy")
+    assert {"benefit_vs_habit_log_bps", "benefit_vs_random_log_bps", "benefit_when_shifted_log_bps"} <= set(
+        summary.columns
+    )
+    # в арифметических бп оба положительны из-за выпуклости 1/x
+    assert s.loc["habit", "benefit_vs_random_bps"] > 0 and s.loc["random", "benefit_vs_habit_bps"] > 0
+    # в логарифмической мере сумма строго равна нулю
+    assert (
+        s.loc["habit", "benefit_vs_random_log_bps"] + s.loc["random", "benefit_vs_habit_log_bps"]
+    ) == pytest.approx(0.0, abs=1e-9)

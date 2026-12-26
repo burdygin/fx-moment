@@ -27,6 +27,7 @@ from fxmoment.config import (
     FREQUENCY_BAND,
     PRIMARY_TOL_BPS,
     SHOCK_REGIME,
+    WINDOW_CLOSING,
 )
 from fxmoment.data.store import repo_root
 from fxmoment.indicators import BASE_INDICATORS, Indicator, Level
@@ -413,8 +414,9 @@ def monthly_baseline_table(
     Месяц с числом дней публикации меньше `MIN_MONTH_DAYS` отдаётся базе окна: месячная оценка по
     трём дням шумнее того, что она измеряет. Сколько раз так вышло — в `fallback_events`.
 
-    Интервал разницы выгод — бутстреп по событиям; события внутри месяца перекрываются горизонтом,
-    поэтому интервал оптимистичен, и это тот же оптимизм, что у остальных интервалов отчёта."""
+    Интервал разницы выгод — блочный бутстреп по полугодиям (`excess_diff_ci_*`, как в
+    `paired_pooled_both`); рядом — блочный бутстреп по календарным месяцам (`*_by_month`). Прежний
+    i.i.d.-бутстреп по событиям убран: события внутри месяца и полугодия перекрываются горизонтом."""
     rows: list[dict] = []
     for corridor, grp in result.signals.groupby("corridor"):
         rate = panel[corridor].dropna()
@@ -463,7 +465,11 @@ def monthly_baseline_table(
             excess_split = bf_ev - bf_split
             excess_month = bf_ev - bf_month
             diff = excess_month - excess_split
-            lo, hi = _ci(diff) if len(diff) >= 5 else (np.nan, np.nan)
+            if len(diff) >= 5:
+                lo, hi = metrics.block_bootstrap_ci_by(diff, split_ids.to_numpy())
+                lo_m, hi_m = metrics.block_bootstrap_ci_by(diff, months.to_numpy())
+            else:
+                lo = hi = lo_m = hi_m = np.nan
             rows.append(
                 {
                     "indicator": indicator,
@@ -480,6 +486,8 @@ def monthly_baseline_table(
                     "excess_diff_bps": float(np.nanmean(diff)),
                     "excess_diff_ci_lo": lo,
                     "excess_diff_ci_hi": hi,
+                    "excess_diff_ci_lo_by_month": lo_m,
+                    "excess_diff_ci_hi_by_month": hi_m,
                 }
             )
     return pd.DataFrame(rows).sort_values(["indicator", "corridor"]).reset_index(drop=True)
@@ -566,9 +574,7 @@ def _detrend_within_month(r: pd.Series, month: pd.PeriodIndex) -> pd.Series:
     return out
 
 
-def _weighted(
-    g: pd.DataFrame, column: str = "dev_from_month_mean_bps", weight: str = "n_days"
-) -> float:
+def _weighted(g: pd.DataFrame, column: str = "dev_from_month_mean_bps", weight: str = "n_days") -> float:
     """Среднее отклонение, взвешенное числом дней: у чисел 29–31 наблюдений меньше.
 
     Строки без значения выпадают вместе со своим весом: иначе числитель считался бы по одному
@@ -675,12 +681,12 @@ def paired_pooled_comparison(
         sa, sb = a[idx].sum(axis=1), b[idx].sum(axis=1)
         ok = (sa[:, 1] > 0) & (sb[:, 1] > 0)
         diff = sb[ok, 0] / sb[ok, 1] - sa[ok, 0] / sa[ok, 1]
-        lo, hi = (np.percentile(diff, [2.5, 97.5]) if ok.sum() > 1 else (np.nan, np.nan))
+        lo, hi = np.percentile(diff, [2.5, 97.5]) if ok.sum() > 1 else (np.nan, np.nan)
         idx_b = rng_benefit.integers(0, len(keys), (n_boot, len(keys)))
         sa, sb = a[idx_b].sum(axis=1), b[idx_b].sum(axis=1)
         okb = (sa[:, 2] > 0) & (sb[:, 2] > 0)
         bdiff = sb[okb, 3] / sb[okb, 2] - sa[okb, 3] / sa[okb, 2]
-        blo, bhi = (np.percentile(bdiff, [2.5, 97.5]) if okb.sum() > 1 else (np.nan, np.nan))
+        blo, bhi = np.percentile(bdiff, [2.5, 97.5]) if okb.sum() > 1 else (np.nan, np.nan)
         rows.append(
             {
                 "indicator": indicator or "all",
@@ -731,6 +737,46 @@ def read_interval(
     return np.where(lo > 0, above, np.where(hi < 0, below, none))
 
 
+def _differing_buy_now_indicators(
+    matrix: pd.DataFrame, fixed_matrix: pd.DataFrame, h: int, tol_bps: float
+) -> list[str]:
+    """Правила BUY_NOW, чьи метрики или число событий реально различаются между двумя прогонами.
+
+    Неизменные индикаторы (`ml_localmin` при `--fixed-params`) и индикаторы другого сценария
+    (`reversal`, `WINDOW_CLOSING`) исключаются из сводной строки `all`, чтобы неизменная часть не
+    меняла вес при падении объёма событий и чтобы не смешивались разные определения попадания."""
+    ma = matrix[(matrix["h"] == h) & (matrix["tol_bps"] == tol_bps)]
+    mb = fixed_matrix[(fixed_matrix["h"] == h) & (fixed_matrix["tol_bps"] == tol_bps)]
+    cols = ["n_scored", "hit_mean", "base_mean"]
+    keep: list[str] = []
+    for ind in sorted(set(ma["indicator"]) & set(mb["indicator"])):
+        ga = ma[ma["indicator"] == ind].sort_values(["corridor", "split"]).reset_index(drop=True)
+        gb = mb[mb["indicator"] == ind].sort_values(["corridor", "split"]).reset_index(drop=True)
+        if "scenario" in ga.columns:
+            if (ga["scenario"] == WINDOW_CLOSING).any():
+                continue
+        elif ind == "reversal":
+            continue
+        if (
+            len(ga) == len(gb)
+            and (ga[["corridor", "split"]].values == gb[["corridor", "split"]].values).all()
+        ):
+            same = all(
+                np.allclose(
+                    ga[c].to_numpy(dtype=float),
+                    gb[c].to_numpy(dtype=float),
+                    rtol=0.0,
+                    atol=1e-12,
+                    equal_nan=True,
+                )
+                for c in cols
+            )
+            if same:
+                continue
+        keep.append(str(ind))
+    return keep
+
+
 def calibration_vs_fixed(
     matrix: pd.DataFrame,
     fixed_matrix: pd.DataFrame,
@@ -743,14 +789,28 @@ def calibration_vs_fixed(
     `paired_pooled_both` в прежних именах столбцов, интервал по парам «коридор × окно» и рядом
     по окнам (`*_by_window`, 11 блоков).
 
-    Раньше эти интервалы считались вручную и жили только в тексте `docs/STATUS.md` — то есть числа
-    отчёта не было, а утверждение было (аудит 03.09). Теперь оно есть здесь и в `README.md`.
-
-    Строка `all` — суммарно по всем правилам. У обучаемого индикатора разницы нет по построению:
-    `--fixed-params` трогает только правила, модель обучается одинаково."""
-    cmp = paired_pooled_both(matrix, fixed_matrix, h=h, tol_bps=tol_bps, n_boot=n_boot, seed=seed)
-    if not len(cmp):
-        return cmp
+    Строка `all` — только по правилам `BUY_NOW`, которые реально различаются между прогонами.
+    Неизменный `ml_localmin` (`--fixed-params` трогает только правила) и `reversal`
+    (`WINDOW_CLOSING`, другое определение попадания) выведены отдельными строками и в `all` не
+    входят."""
+    cmp_all = paired_pooled_both(matrix, fixed_matrix, h=h, tol_bps=tol_bps, n_boot=n_boot, seed=seed)
+    if not len(cmp_all):
+        return cmp_all
+    per_ind = cmp_all[cmp_all["indicator"] != "all"].copy()
+    included = _differing_buy_now_indicators(matrix, fixed_matrix, h, tol_bps)
+    if included:
+        sub = paired_pooled_both(
+            matrix[matrix["indicator"].isin(included)],
+            fixed_matrix[fixed_matrix["indicator"].isin(included)],
+            h=h,
+            tol_bps=tol_bps,
+            n_boot=n_boot,
+            seed=seed,
+        )
+        all_row = sub[sub["indicator"] == "all"]
+        cmp = pd.concat([per_ind, all_row], ignore_index=True)
+    else:
+        cmp = per_ind.reset_index(drop=True)
     out = pd.DataFrame(
         {
             "indicator": cmp["indicator"],
@@ -1020,7 +1080,12 @@ def plot_frontier(
     plt.close(fig)
 
 
-def evening_gate_or_empty(decided: pd.DataFrame | None, panel: pd.DataFrame) -> pd.DataFrame:
+def evening_gate_or_empty(
+    decided: pd.DataFrame | None,
+    panel: pd.DataFrame,
+    since: str | pd.Timestamp = FIRST_TEST,
+    until: str | pd.Timestamp | None = None,
+) -> pd.DataFrame:
     """Вечерний гейт по снимку фьючерсов; без снимка или без решений — пустая таблица со
     столбцами, а не выдуманные числа."""
     from fxmoment.data.store import FORTS_CSV, load_forts_raw
@@ -1028,7 +1093,7 @@ def evening_gate_or_empty(decided: pd.DataFrame | None, panel: pd.DataFrame) -> 
 
     if decided is None or not len(decided) or not FORTS_CSV.exists():
         return pd.DataFrame(columns=COLUMNS)
-    return evening_gate_table(decided, panel, load_forts_raw())
+    return evening_gate_table(decided, panel, load_forts_raw(), since=since, until=until)
 
 
 # ---------------------------------------------------------------- запись
@@ -1160,11 +1225,14 @@ def _final_analyses(
     )
     hol_stream = calendar_summary(holiday_stream_overlap(panel, result.splits, decided, corridors=ran))
     hol_stream.to_csv(out / "holiday_stream_overlap.csv", index=False)
-    survival = execution_survival_table(result.signals, decided, panel, load_spreads(panel))
+    since, until = result.splits[0].test_start, result.splits[-1].test_end
+    survival = execution_survival_table(
+        result.signals, decided, panel, load_spreads(panel, since=since, until=until)
+    )
     survival.to_csv(out / "execution_survival.csv", index=False)
     regret = reversal_regret_table(result.signals, decided, panel, result.splits)
     regret.to_csv(out / "reversal_regret.csv", index=False)
-    evening = evening_gate_or_empty(decided, panel)
+    evening = evening_gate_or_empty(decided, panel, since=since, until=until)
     evening.to_csv(out / "evening_gate.csv", index=False)
     from fxmoment.client_window import client_window_tables
 
@@ -1328,11 +1396,13 @@ def _analysis_readme(
     ]
     cwin = extra.get("client_window", pd.DataFrame())
     cw_cols = [
+        "family",
         "strategy",
         "windows",
         "benefit_vs_habit_bps",
         "benefit_vs_habit_ci_lo",
         "benefit_vs_habit_ci_hi",
+        "benefit_vs_habit_log_bps",
         "benefit_vs_random_bps",
         "oracle_share",
         "share_shifted",
@@ -1340,11 +1410,9 @@ def _analysis_readme(
         "regret_share",
         "rub_per_transfer",
     ]
-    cw_all = (
-        cwin[(cwin["corridor"] == "all") & (cwin["persona"] == "all")][cw_cols] if len(cwin) else cwin
-    )
+    cw_all = cwin[(cwin["corridor"] == "all") & (cwin["persona"] == "all")][cw_cols] if len(cwin) else cwin
     cw_push = (
-        cwin[(cwin["strategy"] == "push") & (cwin["persona"] == "all")][["corridor", *cw_cols[1:]]]
+        cwin[(cwin["strategy"] == "push") & (cwin["persona"] == "all")][["corridor", "family", *cw_cols[2:]]]
         if len(cwin)
         else cwin
     )
@@ -1535,7 +1603,8 @@ def _analysis_readme(
         "месяц, выбирает день внутри месяца, и его альтернатива — типичный день ЭТОГО месяца. Две базы "
         "отвечают на разные вопросы, и обе стоят в отчёте: месячная — «попали ли мы в удачный день», "
         "оконная — «выиграл ли клиент за полугодие». `excess_diff_*` — насколько выгода растёт при "
-        "переходе на месячную базу, с бутстреп-интервалом по событиям.",
+        "переходе на месячную базу: интервал по полугодиям (`excess_diff_ci_*`, как в "
+        "`paired_pooled_both`) и рядом по календарным месяцам (`*_by_month`).",
         "",
         _md(monthly) if len(monthly) else "нет данных",
         "",
@@ -1569,8 +1638,10 @@ def _analysis_readme(
         "коридоров пятью наблюдениями, то есть уже, чем он есть; второй честнее к общему фактору, но по 11 "
         "блокам груб. Столбцы `better*` читают интервал: «разницы нет» значит, что он содержит ноль.",
         "",
-        "У обучаемого индикатора разницы нет по построению: `--fixed-params` трогает только правила, "
-        "модель обучается одинаково. Контроль смещён в пользу априорных точек — они заданы до сетки, "
+        "Строка `all` суммирует только правила `BUY_NOW`, которые реально различаются между "
+        "прогонами: неизменный `ml_localmin` (`--fixed-params` трогает только правила) и "
+        "`reversal` (`WINDOW_CLOSING`, другое определение попадания) стоят отдельными строками и в "
+        "`all` не входят. Контроль смещён в пользу априорных точек — они заданы до сетки, "
         "но не до данных.",
         "",
         (
@@ -1648,15 +1719,22 @@ def _analysis_readme(
         "",
         "## Окно клиента: решение клиента, а не индикатора",
         "",
-        "Клиент переводит раз в месяц: деньги пришли в день s (5, 10, 15, 20 или 25-е), семье они нужны не "
-        "позже чем через k дней публикации (5, 10 или 15). В этом окне он выбирает один день, и все "
-        "стратегии сравниваются на одном и том же окне. `habit` — первый день окна; `deadline` — срок; "
+        "Два семейства портретов (`family`): `wait` — деньги пришли в день s (5, 10, 15, 20 или "
+        "25-е), привычка — перевести сразу, срок через k дней публикации (5, 10 или 15), без пуша "
+        "клиент ждёт до срока; `accelerate` — деньги есть с 5-го или 10-го, привычный день перевода "
+        "15, 20 или 25-е (последний день окна), пуш может только приблизить перевод. Все "
+        "стратегии сравниваются на одном и том же окне. `habit` — привычный день; `deadline` — срок; "
         "`random` — средний курс окна; `calendar25` — первый день с 25-го, иначе срок; `screen` — первый "
         "день, когда факт экрана истинен (курс ниже, чем в 80 % дней за полгода), иначе срок; `push` — "
         "первый пуш `BUY_NOW` итогового потока внутри окна, иначе срок; `push_or_calendar` — пуш, иначе "
         "календарь, иначе срок; `oracle` — лучший день окна. `benefit_vs_habit_bps` — насколько курс "
-        "стратегии ниже курса привычки, интервал — блочный бутстреп по месяцам (все коридоры месяца в одном "
-        "блоке); `oracle_share` — доля выигрыша оракула над случайным днём, взятая стратегией; "
+        "стратегии ниже курса привычки `(r_habit / r_strat − 1) · 10⁴`, интервал — блочный бутстреп "
+        "по месяцам (все коридоры месяца в одном блоке); рядом `benefit_vs_habit_log_bps` — "
+        "симметричная логарифмическая мера `ln(r_habit / r_strat) · 10⁴`: в арифметических бп "
+        "из-за выпуклости `1/x` (неравенство Дженсена) при сильной волатильности 2022 года "
+        "`E[a/b − 1] > 0` и `E[b/a − 1] > 0` одновременно, поэтому `habit` и `random` обгоняют друг "
+        "друга сразу, а логарифмическая мера антисимметрична и снимает это смещение; "
+        "`oracle_share` — доля выигрыша оракула над случайным днём, взятая стратегией; "
         "`share_shifted` — доля окон, где перевод сдвинулся (у пуша — пуш пришёл в окно); "
         "`benefit_when_shifted_bps` — выгода против привычки в этих окнах; `regret_share` — доля окон, где "
         "стратегия хуже привычки больше чем на допуск; `rub_per_transfer` — выгода против привычки на "
@@ -1699,6 +1777,8 @@ def _analysis_readme(
         "до разворота, бп (> 0 — ожидание стоило денег); `share_regret_gt_tol` — доля пар с сожалением "
         "больше рабочего допуска 25 бп; `paired_share` — доля разворотов, перед которыми такой `BUY_NOW` "
         "был. `pairing` — по событиям индикаторов (`events`) или по отправленным пушам потока (`stream`). "
+        "Интервал среднего сожаления — блочный бутстреп по полугодиям (`regret_ci_*`, держит пять "
+        "коридоров полугодия вместе) и рядом по календарным месяцам (`*_by_month`). "
         "Прогнозные прочтения рядом, чтобы монетку не прятать: `*_fwd` — через 20 дней курс не ниже (как "
         "в матрице), `*_rest_of_month` — сегодня не хуже среднего оставшихся дней месяца; базы — по всем "
         "дням окна события.",

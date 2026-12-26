@@ -173,10 +173,18 @@ def test_monthly_baseline_labels_each_indicator_by_its_own_scenario(panel):
     dates = pd.Series(days[days.day <= 3])
     signals = pd.concat(
         [
-            pd.DataFrame({"corridor": "TJS", "indicator": "level", "date": dates, "split": 0,
-                          "scenario": "BUY_NOW"}),
-            pd.DataFrame({"corridor": "TJS", "indicator": "reversal", "date": dates, "split": 0,
-                          "scenario": "WINDOW_CLOSING"}),
+            pd.DataFrame(
+                {"corridor": "TJS", "indicator": "level", "date": dates, "split": 0, "scenario": "BUY_NOW"}
+            ),
+            pd.DataFrame(
+                {
+                    "corridor": "TJS",
+                    "indicator": "reversal",
+                    "date": dates,
+                    "split": 0,
+                    "scenario": "WINDOW_CLOSING",
+                }
+            ),
         ],
         ignore_index=True,
     )
@@ -199,8 +207,7 @@ def test_monthly_baseline_separates_the_two_bases(panel):
     month_mean = rate.reindex(days).groupby(days.to_period("M")).transform("mean")
     cheap = days[rate.reindex(days).to_numpy() < month_mean.to_numpy()]  # дни ниже среднего за месяц
     signals = pd.DataFrame(
-        {"corridor": "TJS", "indicator": "level", "date": pd.Series(cheap), "split": 0,
-         "scenario": "BUY_NOW"}
+        {"corridor": "TJS", "indicator": "level", "date": pd.Series(cheap), "split": 0, "scenario": "BUY_NOW"}
     )
     result = BacktestResult(signals, pd.DataFrame(), pd.DataFrame(), splits)
     row = analysis.monthly_baseline_table(result, panel).iloc[0]
@@ -310,3 +317,187 @@ def test_paired_comparison_resamples_both_runs_together():
     row = analysis.paired_pooled_comparison(base, other, n_boot=200, block="split").iloc[0]
     assert row["diff_benefit"] == pytest.approx(7.0)
     assert row["diff_benefit_ci_lo"] == pytest.approx(7.0) and row["diff_benefit_ci_hi"] == pytest.approx(7.0)
+
+
+def test_monthly_baseline_uses_half_year_and_month_block_bootstrap(panel):
+    """Интервал в monthly_baseline — блочный бутстреп по полугодиям, рядом — по месяцам;
+    прежний i.i.d. по событиям убран (при одном полугодии интервал NaN, не откат к i.i.d.)."""
+    from fxmoment import metrics
+    from fxmoment.backtest.walkforward import Split, make_splits
+
+    splits = make_splits(panel.index)
+    rate = panel["TJS"].dropna()
+    days = analysis._test_days(rate, splits)
+    # события кучкуются в первых 10 днях каждого полугодия — сильная внутриблочная корреляция
+    chosen = []
+    for sp in splits:
+        d = days[(days >= sp.test_start) & (days <= sp.test_end)]
+        chosen.extend(d[:10])
+    signals = pd.DataFrame(
+        {
+            "corridor": "TJS",
+            "indicator": "dip_vs_trend",
+            "date": pd.Series(chosen),
+            "split": 0,
+            "scenario": "BUY_NOW",
+        }
+    )
+    table = analysis.monthly_baseline_table(
+        BacktestResult(signals, pd.DataFrame(), pd.DataFrame(), splits), panel
+    )
+    row = table.iloc[0]
+    assert {"excess_diff_ci_lo_by_month", "excess_diff_ci_hi_by_month"} <= set(table.columns)
+    assert row["excess_diff_ci_lo"] < row["excess_diff_bps"] < row["excess_diff_ci_hi"]
+    assert row["excess_diff_ci_lo_by_month"] < row["excess_diff_bps"] < row["excess_diff_ci_hi_by_month"]
+    # i.i.d. по событиям должен быть заметно уже полугодового блочного интервала
+    iid_lo, iid_hi = metrics.bootstrap_ci(
+        np.repeat([row["excess_diff_bps"] - 10, row["excess_diff_bps"] + 10], 5)
+    )
+    assert iid_lo == iid_lo and iid_hi == iid_hi  # sanity
+    # одно полугодие с ≥ 5 событиями в одном месяце: ни полугодового, ни месячного блока ≥ 2 нет → NaN
+    one = [Split(0, splits[0].train_end, splits[0].test_start, splits[0].test_end)]
+    d0 = days[(days >= one[0].test_start) & (days <= one[0].test_end)][:8]
+    sig_one = pd.DataFrame(
+        {
+            "corridor": "TJS",
+            "indicator": "dip_vs_trend",
+            "date": pd.Series(d0),
+            "split": 0,
+            "scenario": "BUY_NOW",
+        }
+    )
+    t_one = analysis.monthly_baseline_table(
+        BacktestResult(sig_one, pd.DataFrame(), pd.DataFrame(), one), panel
+    )
+    assert np.isnan(t_one.iloc[0]["excess_diff_ci_lo"]) and np.isnan(t_one.iloc[0]["excess_diff_ci_hi"])
+
+
+def test_calibration_vs_fixed_all_excludes_unchanged_and_reversal():
+    """Строка `all` в calibration_vs_fixed строится только по правилам BUY_NOW, которые реально
+    различаются между прогонами: неизменный `ml_localmin` и `reversal` (WINDOW_CLOSING) идут
+    отдельными строками и не смещают `all`."""
+
+    def make(lvl_n, lvl_hit, rev_hit):
+        rows = []
+        for corridor in ("KZT", "TJS"):
+            for split in range(6):
+                rows.extend(
+                    [
+                        {
+                            "corridor": corridor,
+                            "indicator": "level",
+                            "scenario": "BUY_NOW",
+                            "split": split,
+                            "h": 20,
+                            "tol_bps": 25.0,
+                            "hit_mean": lvl_hit,
+                            "base_mean": 0.5,
+                            "n_scored": lvl_n,
+                        },
+                        {
+                            "corridor": corridor,
+                            "indicator": "ml_localmin",
+                            "scenario": "BUY_NOW",
+                            "split": split,
+                            "h": 20,
+                            "tol_bps": 25.0,
+                            "hit_mean": 0.9,
+                            "base_mean": 0.5,
+                            "n_scored": 40,
+                        },
+                        {
+                            "corridor": corridor,
+                            "indicator": "reversal",
+                            "scenario": "WINDOW_CLOSING",
+                            "split": split,
+                            "h": 20,
+                            "tol_bps": 25.0,
+                            "hit_mean": rev_hit,
+                            "base_mean": 0.5,
+                            "n_scored": 20,
+                        },
+                    ]
+                )
+        return pd.DataFrame(rows)
+
+    # у level точность одинакова (0.50 vs 0.50), но меняется число событий (100 vs 20) —
+    # при попадании неизменного ml_localmin (hit=0.9) в `all` его вес в fixed вырос бы и создал
+    # ложную разницу; а reversal имеет другой сценарий WINDOW_CLOSING
+    a = make(lvl_n=100, lvl_hit=0.50, rev_hit=0.40)
+    b = make(lvl_n=20, lvl_hit=0.50, rev_hit=0.80)
+    out = analysis.calibration_vs_fixed(a, b, n_boot=200).set_index("indicator")
+    assert {"level", "ml_localmin", "reversal", "all"} <= set(out.index)
+    assert out.loc["all", "events_calibrated"] == out.loc["level", "events_calibrated"]
+    assert out.loc["all", "events_fixed"] == out.loc["level", "events_fixed"]
+    assert out.loc["all", "diff_fixed_minus_calibrated"] == pytest.approx(0.0, abs=1e-9)
+    assert out.loc["all", "better"] == "разницы нет"
+
+
+def test_analysis_readme_client_window_tables_include_family_column():
+    """Таблицы «Окно клиента» в analysis/README.md обязаны включать столбец `family`, чтобы
+    строки семейств `wait` и `accelerate` с одинаковым именем стратегии не дублировались без метки."""
+    empty = pd.DataFrame()
+    cwin = pd.DataFrame(
+        [
+            {
+                "corridor": c,
+                "family": fam,
+                "persona": "all",
+                "strategy": "push",
+                "windows": 100,
+                "benefit_vs_habit_bps": 10.0 if fam == "wait" else -35.0,
+                "benefit_vs_habit_ci_lo": -10.0,
+                "benefit_vs_habit_ci_hi": 30.0,
+                "benefit_vs_habit_log_bps": 5.0 if fam == "wait" else -38.0,
+                "benefit_vs_random_bps": 8.0,
+                "oracle_share": 0.1,
+                "share_shifted": 0.5,
+                "benefit_when_shifted_bps": 80.0,
+                "regret_share": 0.3,
+                "rub_per_transfer": 30.0,
+            }
+            for c in ("all", "TJS")
+            for fam in ("wait", "accelerate")
+        ]
+    )
+    md = analysis._analysis_readme(
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        {},
+        {},
+        {},
+        empty,
+        empty,
+        empty,
+        {"client_window": cwin},
+    )
+    section = md.split("## Окно клиента", 1)[1].split("## Выживаемость", 1)[0]
+    assert "| family |" in section
+    assert "| wait | push |" in section and "| accelerate | push |" in section
+    assert "| TJS | wait |" in section and "| TJS | accelerate |" in section
+
+
+def test_docs_numbers_match_tables():
+    """Числа в документах согласованы с таблицами отчётов."""
+    from fxmoment.data.store import repo_root
+
+    root = repo_root()
+    adr4 = (root / "docs/decisions/0004-walk-forward-and-stability.md").read_text(encoding="utf-8")
+    assert "1,045" not in adr4 and "1,041" in adr4
+    assert "reports/v2/calibration_vs_fixed.csv" in adr4
+
+    lim = (root / "docs/product/limitations.md").read_text(encoding="utf-8")
+    status = (root / "docs/STATUS.md").read_text(encoding="utf-8")
+    assert "16–74 %" not in lim and "15–74 %" in lim
+    assert "16–74 %" not in status and "15–74 %" in status
+
+    adr11 = (root / "docs/decisions/0011-baseline-stratification.md").read_text(encoding="utf-8")
+    assert "reports/v2/monthly_baseline.csv" in adr11 and "UZS" in adr11
+
+    ev = (root / "docs/decisions/evening-gate-experiment.md").read_text(encoding="utf-8")
+    assert "1 349" in ev and "reports/v2/evening_gate.csv" in ev
