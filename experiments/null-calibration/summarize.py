@@ -2,7 +2,8 @@
 
     uv run python experiments/null-calibration/summarize.py <out-*.csv …>
 
-Правило отличимо от случайности, если его выгода выше 95-го перцентиля в обоих видах рядов."""
+Правило отличимо от случайности, если его выгода выше 95-го перцентиля в обоих видах рядов.
+Свод не строится, пока набор неполон: нужны обе разновидности рядов, числа 0…199 и конечные значения."""
 
 from __future__ import annotations
 
@@ -10,6 +11,9 @@ import sys
 
 import numpy as np
 import pandas as pd
+
+KINDS = {"day", "block"}
+HISTORIES = 200  # по каждому виду, ADR-0014
 
 
 def main() -> None:
@@ -21,6 +25,13 @@ def main() -> None:
     null = df[df["kind"] != "real"]
     if null.duplicated(["kind", "seed", "rule"]).any():
         raise SystemExit("истории повторяются между частями")
+    if not np.isfinite(df[["lift", "excess_bps"]]).all().all():
+        raise SystemExit("в расчёте есть пропуски или бесконечности")
+    plan = {(k, s) for k in KINDS for s in range(HISTORIES)}
+    for rule in sorted(set(real.index) | set(null["rule"])):
+        got = set(null.loc[null["rule"] == rule, ["kind", "seed"]].itertuples(index=False, name=None))
+        if rule not in real.index or got != plan:
+            raise SystemExit(f"{rule}: историй {len(got & plan)} из {len(plan)}, лишних {len(got - plan)}")
     rows = []
     for (rule, kind), d in null.groupby(["rule", "kind"]):
         r = real.loc[rule]
