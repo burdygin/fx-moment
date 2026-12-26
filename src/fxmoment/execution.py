@@ -68,19 +68,33 @@ COLUMNS = [
 
 
 def spread_samples(
-    panel: pd.DataFrame, bar_panel: pd.DataFrame, currency: str, since: str = FIRST_TEST
+    panel: pd.DataFrame,
+    bar_panel: pd.DataFrame,
+    currency: str,
+    since: str | pd.Timestamp = FIRST_TEST,
+    until: str | pd.Timestamp | None = None,
 ) -> pd.Series:
-    """Расхождение биржевого закрытия дня с фиксингом того же дня, бп со знаком, по дням с `since`
-    (период оценки: до него распределение другого рынка)."""
+    """Расхождение биржевого закрытия дня с фиксингом того же дня, бп со знаком, по дням от `since`
+    до `until` включительно (период оценки: без прежнего рынка и без отложенных данных после конца
+    последнего тестового окна)."""
     if currency not in bar_panel.columns or currency not in panel.columns:
         return pd.Series(dtype=float)
     cbr = panel[currency].dropna()
     cbr.index = cbr.index.normalize()
     d = diff_bps(daily_close(bar_panel[currency]), cbr)
-    return d.loc[pd.Timestamp(since) :] if len(d) else d
+    if not len(d):
+        return d
+    d = d.loc[pd.Timestamp(since) :]
+    if until is not None:
+        d = d.loc[: pd.Timestamp(until)]
+    return d
 
 
-def load_spreads(panel: pd.DataFrame) -> dict[str, pd.Series]:
+def load_spreads(
+    panel: pd.DataFrame,
+    since: str | pd.Timestamp = FIRST_TEST,
+    until: str | pd.Timestamp | None = None,
+) -> dict[str, pd.Series]:
     """Распределения ε по валютам из снимка Мосбиржи; без снимка — пусто, и часть (б) пропускается
     с пустыми столбцами, а не выдумывается."""
     from fxmoment.data.store import MOEX_CSV, load_bar_panel
@@ -90,7 +104,7 @@ def load_spreads(panel: pd.DataFrame) -> dict[str, pd.Series]:
     bars = load_bar_panel()
     out: dict[str, pd.Series] = {}
     for cur in (SPREAD_REFERENCE, *OWN_MARKET):
-        s = spread_samples(panel, bars, cur)
+        s = spread_samples(panel, bars, cur, since=since, until=until)
         if len(s) >= MIN_SPREAD_DAYS:
             out[cur] = s
     return out

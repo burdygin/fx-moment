@@ -61,3 +61,19 @@ def test_stream_pushes_are_a_separate_source(panel):
     table = execution.execution_survival_table(signals, decided, panel, {})
     stream = table[(table["source"] == execution.STREAM_LABEL) & (table["corridor"] == "TJS")]
     assert len(stream) == 1 and stream.iloc[0]["n"] == 5
+
+
+def test_spread_samples_respects_until_upper_bound():
+    """Данные после `until` (конца периода оценки) не должны попадать в распределение спредов."""
+    idx = pd.bdate_range("2021-01-04", "2021-09-30")
+    cbr = pd.Series(10.0, index=idx)
+    panel = pd.DataFrame({"CNY": cbr}, index=idx)
+    # часовые бары с известным закрытием: до 30.06 расхождение +10 бп, после — +5000 бп
+    bar_idx = idx + pd.Timedelta(hours=18)
+    close = np.where(idx <= "2021-06-30", 10.01, 15.0)
+    bar_panel = pd.DataFrame({"CNY": close}, index=bar_idx)
+    cut = pd.Timestamp("2021-06-30 23:59:59")
+    s = execution.spread_samples(panel, bar_panel, "CNY", since="2021-01-01", until=cut)
+    assert len(s) > 100
+    assert s.index.max() <= pd.Timestamp("2021-06-30")
+    assert s.max() == pytest.approx(10.0, abs=1e-6)

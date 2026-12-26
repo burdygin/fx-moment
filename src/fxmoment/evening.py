@@ -80,9 +80,7 @@ def daily_moves(
     df["begin"] = pd.to_datetime(df["begin"])
     df["day"] = df["begin"].dt.normalize()
     df["hour"] = df["begin"].dt.hour
-    anchor = (
-        df[df["hour"] == anchor_hour].drop_duplicates("day", keep="last").set_index("day")["close"]
-    )
+    anchor = df[df["hour"] == anchor_hour].drop_duplicates("day", keep="last").set_index("day")["close"]
     evening_bars = df[(df["hour"] >= evening_first) & (df["hour"] <= evening_last)]
     last = evening_bars.sort_values("begin").drop_duplicates("day", keep="last").set_index("day")
     out = pd.DataFrame({"anchor": anchor, "evening": last["close"], "evening_hour": last["hour"]})
@@ -100,13 +98,21 @@ def evening_rank(rate: pd.Series, pos: int, evening_rate: float, window: int = G
     return float(np.mean(np.append(tail, evening_rate) <= evening_rate))
 
 
-def estimate_quality(rate: pd.Series, moves: pd.DataFrame, since: str = FIRST_TEST) -> dict:
+def estimate_quality(
+    rate: pd.Series,
+    moves: pd.DataFrame,
+    since: str | pd.Timestamp = FIRST_TEST,
+    until: str | pd.Timestamp | None = None,
+) -> dict:
     """Насколько вечерний сдвиг фьючерса предсказывает фактическое изменение фиксинга T → T+1.
 
-    Считается на всех днях публикации периода оценки, не только на днях пушей: это свойство
-    допущения, а не выборки. `est_mae_bps` — средняя абсолютная ошибка предсказания в базисных
-    пунктах, `est_sign_share` — доля дней, где знак совпал (нулевые фактические изменения,
-    которых на оси публикации нет по построению, в знак не входят)."""
+    Считается на всех днях публикации периода оценки (`[since, until]`), не только на днях пушей:
+    это свойство допущения, а не выборки. При заданном `until` ряд курса обрезается до `shift(-1)`,
+    чтобы данные после конца последнего тестового окна не попадали в расчёт. `est_mae_bps` — средняя
+    абсолютная ошибка предсказания в базисных пунктах, `est_sign_share` — доля дней, где знак совпал
+    (нулевые фактические изменения, которых на оси публикации нет по построению, в знак не входят)."""
+    if until is not None:
+        rate = rate.loc[: pd.Timestamp(until)]
     idx = rate.index
     realized = (rate.shift(-1) / rate - 1).loc[pd.Timestamp(since) :]
     delta = moves["delta"].reindex(idx).loc[pd.Timestamp(since) :]
@@ -122,9 +128,7 @@ def estimate_quality(rate: pd.Series, moves: pd.DataFrame, since: str = FIRST_TE
     }
 
 
-def _per_push(
-    pushes: pd.DataFrame, panel: pd.DataFrame, moves: pd.DataFrame, h: int
-) -> pd.DataFrame:
+def _per_push(pushes: pd.DataFrame, panel: pd.DataFrame, moves: pd.DataFrame, h: int) -> pd.DataFrame:
     """По каждому пушу: факт уровня на T, вечером T и утром T+1, и отношение среднего будущих h
     курсов к a_T. NaN — величина не определена (нет вечернего бара, окно не набралось,
     горизонт не поместился)."""
@@ -217,6 +221,8 @@ def evening_gate_table(
     h: int = CALIBRATION_H,
     tol_bps: float = PRIMARY_TOL_BPS,
     anchor_hours: tuple[int, ...] = ANCHOR_HOURS,
+    since: str | pd.Timestamp = FIRST_TEST,
+    until: str | pd.Timestamp | None = None,
 ) -> pd.DataFrame:
     """Таблица вечернего гейта по отправленным пушам `BUY_NOW` итогового потока.
 
@@ -233,11 +239,16 @@ def evening_gate_table(
         if pp.empty:
             continue
         quality = {
-            corridor: estimate_quality(panel[corridor].dropna(), corridor_moves)
+            corridor: estimate_quality(panel[corridor].dropna(), corridor_moves, since=since, until=until)
             for corridor in sorted(pp["corridor"].unique())
             if corridor in panel.columns
         }
-        move_abs = float(corridor_moves["delta"].abs().mean() * 1e4) if len(corridor_moves) else np.nan
+        moves_in_period = (
+            corridor_moves.loc[pd.Timestamp(since) : pd.Timestamp(until)]
+            if until is not None
+            else corridor_moves
+        )
+        move_abs = float(moves_in_period["delta"].abs().mean() * 1e4) if len(moves_in_period) else np.nan
         blocks: list[tuple[str, pd.DataFrame]] = [(str(c), g) for c, g in pp.groupby("corridor", sort=True)]
         blocks.append(("all", pp))
         empty_est = dict.fromkeys(("est_n", "est_corr", "est_mae_bps", "est_sign_share"), np.nan)
@@ -266,6 +277,8 @@ def evening_gate_table(
                     }
                 )
         control = daily_moves(forts_long, CONTROL_ASSET, anchor)
+        if until is not None:
+            control = control.loc[pd.Timestamp(since) : pd.Timestamp(until)]
         if len(control) and CONTROL_ASSET in panel.columns:
             rows.append(
                 {
@@ -283,7 +296,7 @@ def evening_gate_table(
                     "n_scored_evening": 0,
                     "hit_mean_evening": np.nan,
                     "benefit_fwd_evening_bps": np.nan,
-                    **estimate_quality(panel[CONTROL_ASSET].dropna(), control),
+                    **estimate_quality(panel[CONTROL_ASSET].dropna(), control, since=since, until=until),
                     "move_mean_abs_bps": float(control["delta"].abs().mean() * 1e4),
                 }
             )

@@ -1025,7 +1025,12 @@ def plot_frontier(
     plt.close(fig)
 
 
-def evening_gate_or_empty(decided: pd.DataFrame | None, panel: pd.DataFrame) -> pd.DataFrame:
+def evening_gate_or_empty(
+    decided: pd.DataFrame | None,
+    panel: pd.DataFrame,
+    since: str | pd.Timestamp = FIRST_TEST,
+    until: str | pd.Timestamp | None = None,
+) -> pd.DataFrame:
     """Вечерний гейт по снимку фьючерсов; без снимка или без решений — пустая таблица со
     столбцами, а не выдуманные числа."""
     from fxmoment.data.store import FORTS_CSV, load_forts_raw
@@ -1033,7 +1038,7 @@ def evening_gate_or_empty(decided: pd.DataFrame | None, panel: pd.DataFrame) -> 
 
     if decided is None or not len(decided) or not FORTS_CSV.exists():
         return pd.DataFrame(columns=COLUMNS)
-    return evening_gate_table(decided, panel, load_forts_raw())
+    return evening_gate_table(decided, panel, load_forts_raw(), since=since, until=until)
 
 
 # ---------------------------------------------------------------- запись
@@ -1165,11 +1170,14 @@ def _final_analyses(
     )
     hol_stream = calendar_summary(holiday_stream_overlap(panel, result.splits, decided, corridors=ran))
     hol_stream.to_csv(out / "holiday_stream_overlap.csv", index=False)
-    survival = execution_survival_table(result.signals, decided, panel, load_spreads(panel))
+    since, until = result.splits[0].test_start, result.splits[-1].test_end
+    survival = execution_survival_table(
+        result.signals, decided, panel, load_spreads(panel, since=since, until=until)
+    )
     survival.to_csv(out / "execution_survival.csv", index=False)
     regret = reversal_regret_table(result.signals, decided, panel, result.splits)
     regret.to_csv(out / "reversal_regret.csv", index=False)
-    evening = evening_gate_or_empty(decided, panel)
+    evening = evening_gate_or_empty(decided, panel, since=since, until=until)
     evening.to_csv(out / "evening_gate.csv", index=False)
     from fxmoment.client_window import client_window_tables
 
