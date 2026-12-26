@@ -80,6 +80,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fx-null"
+version = "0.1.0"
+dependencies = [
+ "fx-backtest",
+ "fx-domain",
+ "fx-eval",
+ "fx-policy",
+ "fx-stand",
+ "thiserror",
+]
+
+[[package]]
 name = "fx-policy"
 version = "0.1.0"
 dependencies = [

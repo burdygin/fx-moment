@@ -15,6 +15,7 @@ fx-indicators = { path = "crates/fx-indicators" }
 fx-eval = { path = "crates/fx-eval" }
 fx-backtest = { path = "crates/fx-backtest" }
 fx-stand = { path = "crates/fx-stand" }
+fx-null = { path = "crates/fx-null" }
 fx-policy = { path = "crates/fx-policy" }
 csv = "1.4"
 jiff = { version = "0.2", default-features = false, features = ["std"] }
