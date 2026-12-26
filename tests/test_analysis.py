@@ -431,3 +431,52 @@ def test_calibration_vs_fixed_all_excludes_unchanged_and_reversal():
     assert out.loc["all", "events_fixed"] == out.loc["level", "events_fixed"]
     assert out.loc["all", "diff_fixed_minus_calibrated"] == pytest.approx(0.0, abs=1e-9)
     assert out.loc["all", "better"] == "разницы нет"
+
+
+def test_analysis_readme_client_window_tables_include_family_column():
+    """Таблицы «Окно клиента» в analysis/README.md обязаны включать столбец `family`, чтобы
+    строки семейств `wait` и `accelerate` с одинаковым именем стратегии не дублировались без метки."""
+    empty = pd.DataFrame()
+    cwin = pd.DataFrame(
+        [
+            {
+                "corridor": c,
+                "family": fam,
+                "persona": "all",
+                "strategy": "push",
+                "windows": 100,
+                "benefit_vs_habit_bps": 10.0 if fam == "wait" else -35.0,
+                "benefit_vs_habit_ci_lo": -10.0,
+                "benefit_vs_habit_ci_hi": 30.0,
+                "benefit_vs_habit_log_bps": 5.0 if fam == "wait" else -38.0,
+                "benefit_vs_random_bps": 8.0,
+                "oracle_share": 0.1,
+                "share_shifted": 0.5,
+                "benefit_when_shifted_bps": 80.0,
+                "regret_share": 0.3,
+                "rub_per_transfer": 30.0,
+            }
+            for c in ("all", "TJS")
+            for fam in ("wait", "accelerate")
+        ]
+    )
+    md = analysis._analysis_readme(
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        {},
+        {},
+        {},
+        empty,
+        empty,
+        empty,
+        {"client_window": cwin},
+    )
+    section = md.split("## Окно клиента", 1)[1].split("## Выживаемость", 1)[0]
+    assert "| family |" in section
+    assert "| wait | push |" in section and "| accelerate | push |" in section
+    assert "| TJS | wait |" in section and "| TJS | accelerate |" in section
