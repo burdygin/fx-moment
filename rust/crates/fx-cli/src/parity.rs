@@ -4,7 +4,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use fx_backtest::{
-    CalendarRow, CalibrationRow, CorridorRun, EngineError, MatrixRow, Payload, SignalRow,
+    CalendarRow, CalibrationRow, CorridorRun, EngineError, Grid, MatrixRow, Payload, SignalRow,
     calendar_matrix, run_corridor,
 };
 use fx_domain::{Bps, Corridor, IndicatorId};
@@ -289,7 +289,7 @@ pub fn parity(root: &Path) -> Result<ParityReport, ParityError> {
                 let (panel, splits, imported) = (&panel, &splits, &imported);
                 scope.spawn(move || -> Result<CorridorResult, EngineError> {
                     let series = panel.series(corridor.currency());
-                    let run = run_corridor(corridor, series, splits, imported)?;
+                    let run = run_corridor(corridor, series, splits, imported, Grid::Full)?;
                     let stream = evaluate_stream(
                         corridor,
                         panel,
@@ -297,6 +297,7 @@ pub fn parity(root: &Path) -> Result<ParityReport, ParityError> {
                         &run.signals,
                         &run.matrix,
                         PolicyParams::default(),
+                        Grid::Full,
                     );
                     let calendar = calendar_matrix(corridor, series, splits);
                     Ok(CorridorResult {

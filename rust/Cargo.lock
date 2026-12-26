@@ -42,7 +42,9 @@ dependencies = [
  "fx-eval",
  "fx-indicators",
  "fx-io",
+ "fx-null",
  "fx-policy",
+ "fx-stand",
  "serde_json",
  "thiserror",
 ]
@@ -80,6 +82,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fx-null"
+version = "0.1.0"
+dependencies = [
+ "fx-backtest",
+ "fx-domain",
+ "fx-eval",
+ "fx-policy",
+ "fx-stand",
+ "thiserror",
+]
+
+[[package]]
 name = "fx-policy"
 version = "0.1.0"
 dependencies = [
@@ -87,6 +101,16 @@ dependencies = [
  "fx-domain",
  "fx-eval",
  "fx-indicators",
+]
+
+[[package]]
+name = "fx-stand"
+version = "0.1.0"
+dependencies = [
+ "fx-domain",
+ "fx-eval",
+ "fx-indicators",
+ "thiserror",
 ]
 
 [[package]]

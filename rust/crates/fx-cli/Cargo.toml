@@ -12,6 +12,8 @@ fx-indicators.workspace = true
 fx-backtest.workspace = true
 fx-io.workspace = true
 fx-policy.workspace = true
+fx-stand.workspace = true
+fx-null.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 

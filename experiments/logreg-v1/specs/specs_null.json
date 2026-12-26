@@ -1,0 +1,5 @@
+[
+  {"name": "stand:FINAL", "model": "logreg", "extra": ["vol", "tech", "usd", "basket", "cal"], "gate_rank120": 0.3, "target_fpw": 2.0},
+  {"name": "stand:level0.35", "model": "level_only", "target_fpw": 0.35},
+  {"name": "stand:level1.0", "model": "level_only", "target_fpw": 1.0}
+]

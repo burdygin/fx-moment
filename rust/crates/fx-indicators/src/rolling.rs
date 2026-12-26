@@ -33,7 +33,7 @@ impl RollingWindow {
 }
 
 /// Доля значений окна, не превышающих последнее; `NaN` на неопределённом окне.
-pub(crate) fn pct_rank(window: Option<&[f64]>) -> f64 {
+pub fn pct_rank(window: Option<&[f64]>) -> f64 {
     match window.and_then(|w| w.last().map(|last| (w, *last))) {
         Some((w, last)) => w.iter().filter(|v| **v <= last).count() as f64 / w.len() as f64,
         None => f64::NAN,
