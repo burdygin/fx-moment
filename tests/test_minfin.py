@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -62,3 +63,25 @@ def test_unknown_direction_is_rejected(tmp_path) -> None:
     )
     with pytest.raises(ValueError, match="неизвестное направление"):
         minfin.load_announcements(path)
+
+
+def test_diff_rows_use_hit_excess_diff_columns_not_lift_ci(panel, ann: pd.DataFrame) -> None:
+    """На строках разниц `sell−buy` и `none−buy` интервал разности `(hit − base)` обязан лежать
+    в своих столбцах `hit_excess_diff*`, а не в `lift_ci_*` (где `lift_mean` равен NaN)."""
+    idx = pd.bdate_range("2021-01-04", "2024-12-31")
+    rng = np.random.default_rng(1)
+    rate = pd.Series(10.0 * np.exp(np.cumsum(rng.normal(0, 0.005, len(idx)))), index=idx)
+    p = pd.DataFrame({"TJS": rate}, index=idx)
+    # события каждые 5 дней — хватает во всех трёх режимах buy/sell/none
+    sig = pd.DataFrame({"date": idx[::5], "corridor": "TJS", "indicator": "level", "scenario": "BUY_NOW"})
+    tbl = minfin.regime_table(p, sig, None, (idx[0], idx[-1]), corridors=("TJS",), ann=ann)
+    assert {"hit_excess_diff", "hit_excess_diff_ci_lo", "hit_excess_diff_ci_hi"} <= set(tbl.columns)
+    diffs = tbl[tbl["regime"].str.contains("−")]
+    assert len(diffs) >= 2
+    assert diffs["hit_mean"].isna().all()
+    assert diffs["lift_mean"].isna().all()
+    assert diffs["lift_ci_lo"].isna().all() and diffs["lift_ci_hi"].isna().all()
+    assert diffs["hit_excess_diff"].notna().all()
+    assert diffs["hit_excess_diff_ci_lo"].notna().all() and diffs["hit_excess_diff_ci_hi"].notna().all()
+    assert (diffs["hit_excess_diff_ci_lo"] <= diffs["hit_excess_diff"]).all()
+    assert (diffs["hit_excess_diff"] <= diffs["hit_excess_diff_ci_hi"]).all()
