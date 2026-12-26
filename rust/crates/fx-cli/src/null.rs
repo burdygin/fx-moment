@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use fx_domain::Panel;
-use fx_null::{HistoryError, Kind, Pooled, Sampler, SyntheticError, history};
+use fx_null::{History, HistoryError, Kind, Part, Pooled, Sampler, Slice, SyntheticError, history};
 use fx_stand::Spec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -28,7 +28,7 @@ pub struct Job {
 }
 
 /// Место под строки одной истории.
-type Slot = Mutex<Option<Result<Vec<Pooled>, NullError>>>;
+type Slot = Mutex<Option<Result<History, NullError>>>;
 
 /// Считает задания на `threads` потоках и отдаёт их строки в порядке заданий.
 pub fn run_jobs(
@@ -36,7 +36,7 @@ pub fn run_jobs(
     specs: &[Spec],
     jobs: &[Job],
     threads: usize,
-) -> Result<Vec<Vec<Pooled>>, NullError> {
+) -> Result<Vec<History>, NullError> {
     let sampler = jobs
         .iter()
         .any(|j| j.kind.is_some())
@@ -76,14 +76,40 @@ pub fn run_jobs(
 
 pub const HEADER: &str = "kind,seed,rule,events,hit,base,lift,excess_bps,fwd_bps";
 
+pub const PARTS_HEADER: &str = "kind,seed,rule,slice,key,events,hit,base,excess_bps";
+
+/// Строка части: `slice` — `corridor` или `window`, `key` — валюта или номер полугодия с нуля.
+pub fn parts_line(job: Job, part: &Part) -> String {
+    let number = |v: Option<f64>| v.map_or(String::new(), |v| v.to_string());
+    let (slice, key) = match part.slice {
+        Slice::Corridor(c) => ("corridor", c.to_string()),
+        Slice::Window(id) => ("window", id.to_string()),
+    };
+    let row = &part.pooled;
+    format!(
+        "{},{},{},{slice},{key},{},{},{},{}",
+        job.label,
+        job.seed,
+        quoted(&row.rule),
+        row.events,
+        number(row.hit),
+        number(row.base),
+        number(row.excess_bps),
+    )
+}
+
+fn quoted(name: &str) -> String {
+    if name.contains([',', '"', '\n']) {
+        format!("\"{}\"", name.replace('"', "\"\""))
+    } else {
+        name.to_owned()
+    }
+}
+
 /// Строка CSV; имя правила с запятой берётся в кавычки, пропуск — пустая ячейка.
 pub fn csv_line(job: Job, row: &Pooled) -> String {
     let number = |v: Option<f64>| v.map_or(String::new(), |v| v.to_string());
-    let rule = if row.rule.contains([',', '"', '\n']) {
-        format!("\"{}\"", row.rule.replace('"', "\"\""))
-    } else {
-        row.rule.clone()
-    };
+    let rule = quoted(&row.rule);
     format!(
         "{},{},{rule},{},{},{},{},{},{}",
         job.label,

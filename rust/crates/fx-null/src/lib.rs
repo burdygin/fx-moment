@@ -5,6 +5,6 @@ mod history;
 mod rng;
 mod synthetic;
 
-pub use history::{HistoryError, Pooled, history, pooled};
+pub use history::{History, HistoryError, Part, Pooled, Slice, history, pooled};
 pub use rng::Rng;
 pub use synthetic::{Kind, Sampler, SyntheticError, real_panel};

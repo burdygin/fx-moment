@@ -9,6 +9,6 @@ mod specs;
 
 pub use check::{CheckError, CheckReport, SpecCheck, check_null};
 pub use compare::{Cell, FileReport, Value};
-pub use null::{HEADER, Job, NullError, csv_line, run_jobs};
+pub use null::{HEADER, Job, NullError, PARTS_HEADER, csv_line, parts_line, run_jobs};
 pub use parity::{ParityError, ParityReport, parity};
 pub use specs::{SpecsError, parse_specs};

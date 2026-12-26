@@ -367,7 +367,7 @@ pub fn check_null(oracle: &Path, reference: &Path) -> Result<CheckReport, CheckE
     }
     for (kind, seed, file) in histories {
         let panel = read_panel_csv(&oracle.join(format!("panels/{file}.csv")))?;
-        for row in history(&panel, &history_specs)? {
+        for row in history(&panel, &history_specs)?.rows {
             if row.rule.starts_with("stream") {
                 continue;
             }

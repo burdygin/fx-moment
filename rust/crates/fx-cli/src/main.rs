@@ -3,6 +3,7 @@
 //! Коды: 0 — сделано и сошлось, 2 — расхождения, 1 — сделать не удалось.
 
 use std::error::Error;
+use std::fs;
 use std::io::Write;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,9 @@ use std::process::ExitCode;
 use std::thread::available_parallelism;
 use std::time::Instant;
 
-use fx_cli::{HEADER, Job, check_null, csv_line, parity, parse_specs, run_jobs};
+use fx_cli::{
+    HEADER, Job, PARTS_HEADER, check_null, csv_line, parity, parse_specs, parts_line, run_jobs,
+};
 use fx_domain::Panel;
 use fx_eval::walk_forward;
 use fx_io::{read_cbr_panel, read_panel_csv, read_text};
@@ -20,7 +23,7 @@ use fx_stand::{Spec, Stand, summarize};
 const USAGE: &str = "использование:
   fxm parity [--root КАТАЛОГ]
   fxm null [--kind day|block|both|real] [--seeds A..B] [--specs ФАЙЛ…] [--skip-unsupported]
-           [--threads N] [--panel CSV] [--root КАТАЛОГ]
+           [--threads N] [--panel CSV] [--root КАТАЛОГ] [--parts ФАЙЛ]
   fxm stand --specs ФАЙЛ… [--skip-unsupported] [--panel CSV] [--root КАТАЛОГ] [--events]
   fxm check-null --oracle КАТАЛОГ --reference CSV";
 
@@ -36,6 +39,7 @@ struct Args {
     reference: Option<PathBuf>,
     skip_unsupported: bool,
     events: bool,
+    parts: Option<PathBuf>,
 }
 
 /// `A..B` (конец не входит) или `A..=B`.
@@ -66,6 +70,7 @@ fn arguments(list: &[String]) -> Option<Args> {
                 match flag.as_str() {
                     "--root" => out.root = Some(value.into()),
                     "--panel" => out.panel = Some(value.into()),
+                    "--parts" => out.parts = Some(value.into()),
                     "--kind" => out.kind = Some(value.clone()),
                     "--seeds" => out.seeds = Some(seeds(value)?),
                     "--threads" => out.threads = Some(value.parse().ok().filter(|n| *n > 0)?),
@@ -147,10 +152,20 @@ fn null(args: &Args) -> Result<(), Box<dyn Error>> {
     let spent = started.elapsed().as_secs_f64();
     let mut out = std::io::stdout().lock();
     writeln!(out, "{HEADER}")?;
-    for (&job, rows) in jobs.iter().zip(&done) {
-        for row in rows {
+    for (&job, history) in jobs.iter().zip(&done) {
+        for row in &history.rows {
             writeln!(out, "{}", csv_line(job, row))?;
         }
+    }
+    if let Some(path) = &args.parts {
+        let mut text = format!("{PARTS_HEADER}\n");
+        for (&job, history) in jobs.iter().zip(&done) {
+            for part in &history.parts {
+                text.push_str(&parts_line(job, part));
+                text.push('\n');
+            }
+        }
+        fs::write(path, text)?;
     }
     eprintln!(
         "историй {}, вариантов стенда {}, потоков {threads}: {spent:.3} с",

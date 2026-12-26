@@ -15,3 +15,7 @@ thiserror.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+fx-cli = { path = "../fx-cli" }
+fx-io.workspace = true

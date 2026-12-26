@@ -86,8 +86,10 @@ name = "fx-null"
 version = "0.1.0"
 dependencies = [
  "fx-backtest",
+ "fx-cli",
  "fx-domain",
  "fx-eval",
+ "fx-io",
  "fx-policy",
  "fx-stand",
  "thiserror",

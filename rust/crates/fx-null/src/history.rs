@@ -4,7 +4,7 @@ use fx_backtest::{EngineError, Grid, calendar_matrix, run_corridor};
 use fx_domain::{Corridor, IndicatorId, Panel, Scenario};
 use fx_eval::{Metrics, WindowError, stats, walk_forward};
 use fx_policy::{PolicyParams, evaluate_stream};
-use fx_stand::{Spec, Stand, StandError};
+use fx_stand::{Spec, SplitRun, Stand, StandError};
 
 /// Индикаторы, считаемые здесь.
 const INDICATORS: [IndicatorId; 5] = [
@@ -65,8 +65,50 @@ pub fn pooled<'a>(rule: impl Into<String>, rows: impl IntoIterator<Item = &'a Me
     }
 }
 
+/// По какой части оценок объединены числа.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slice {
+    /// Одна валюта по всем полугодиям.
+    Corridor(Corridor),
+    /// Одно полугодие по всем валютам; номер тестового окна с нуля.
+    Window(usize),
+}
+
+/// Числа варианта стенда по одной валюте или одному полугодию.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    pub slice: Slice,
+    pub pooled: Pooled,
+}
+
+/// Строки всех правил и части вариантов стенда.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct History {
+    pub rows: Vec<Pooled>,
+    /// По каждому варианту стенда: пять валют, затем все полугодия.
+    pub parts: Vec<Part>,
+}
+
+/// Части одного варианта. Веса и порядок — как у объединённой строки.
+fn parts(rule: &str, rows: &[SplitRun], windows: usize) -> impl Iterator<Item = Part> {
+    let slices = Corridor::ALL
+        .iter()
+        .map(|&c| Slice::Corridor(c))
+        .chain((0..windows).map(Slice::Window));
+    slices.map(move |slice| {
+        let inside = rows.iter().filter(|r| match slice {
+            Slice::Corridor(c) => r.corridor == c,
+            Slice::Window(id) => r.split.id.0 == id,
+        });
+        Part {
+            slice,
+            pooled: pooled(rule, inside.map(|r| &r.metrics)),
+        }
+    })
+}
+
 /// Индикаторы, поток, календарь и варианты стенда на одной панели.
-pub fn history(panel: &Panel, specs: &[Spec]) -> Result<Vec<Pooled>, HistoryError> {
+pub fn history(panel: &Panel, specs: &[Spec]) -> Result<History, HistoryError> {
     let splits = walk_forward(panel.dates())?;
     let mut matrix = Vec::new();
     let mut stream = Vec::new();
@@ -105,6 +147,7 @@ pub fn history(panel: &Panel, specs: &[Spec]) -> Result<Vec<Pooled>, HistoryErro
             .filter(|r| r.rule.name == name && r.rule.mode.as_str() == "first");
         out.push(pooled(format!("calendar:{name}"), rows.map(|r| &r.metrics)));
     }
+    let mut sliced = Vec::new();
     if !specs.is_empty() {
         let mut stand = Stand::new(panel, &splits)?;
         for spec in specs {
@@ -114,8 +157,12 @@ pub fn history(panel: &Panel, specs: &[Spec]) -> Result<Vec<Pooled>, HistoryErro
             } else {
                 format!("stand:{}", spec.name)
             };
+            sliced.extend(parts(&rule, &run.rows, splits.len()));
             out.push(pooled(rule, run.rows.iter().map(|r| &r.metrics)));
         }
     }
-    Ok(out)
+    Ok(History {
+        rows: out,
+        parts: sliced,
+    })
 }
