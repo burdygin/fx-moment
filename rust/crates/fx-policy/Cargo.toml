@@ -1,0 +1,15 @@
+[package]
+name = "fx-policy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fx-domain.workspace = true
+fx-eval.workspace = true
+fx-indicators.workspace = true
+fx-backtest.workspace = true
+
+[lints]
+workspace = true

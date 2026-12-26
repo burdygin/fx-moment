@@ -1,0 +1,13 @@
+[package]
+name = "fx-indicators"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Здесь нет и не должно быть fx-eval: разметка читает будущие курсы.
+[dependencies]
+fx-domain.workspace = true
+
+[lints]
+workspace = true
