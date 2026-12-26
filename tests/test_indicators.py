@@ -99,3 +99,37 @@ def test_seasonality_warmup_matches_first_possible_signal(panel):
         )
         assert ind.warmup(rate.index) == first
         assert abs(ind.warmup() - first) <= 60  # оценка без календаря — в пределах двух месяцев
+
+
+def test_ml_val_purge_isolates_train_from_validation_and_keeps_default_params(panel):
+    """Параметр `val_purge` вставляет внутренний зазор между 80 % обучения и 20 % валидации,
+    а значение по умолчанию `val_purge=0` не меняет `params` (обратная совместимость байт в байт)."""
+    from fxmoment.indicators import LearnedMinimumPooled
+
+    rate = panel["TJS"].iloc[:900]
+    ctx = enrich_context(rate, panel[["USD", "KZT"]].iloc[:900])
+    default_ind = LearnedMinimum().fit(rate, ctx)
+    assert "val_purge" not in default_ind.params
+
+    purged = LearnedMinimum(val_purge=10).fit(rate, ctx)
+    assert purged.params["val_purge"] == 10
+    assert purged.train_rows_ == default_ind.train_rows_ - 10
+    # портим курсы строго на валидационном хвосте (начиная с cut): при val_purge=h модель обучена
+    # на метках, которые не видят валидацию, поэтому её вероятности на первых 700 строках идентичны
+    x = purged._features(rate, ctx)
+    from fxmoment.labels import local_min_label
+
+    ok = x.notna().all(axis=1) & local_min_label(rate, purged.h, purged.tol_bps).notna()
+    cut_date = x[ok].index[int(ok.sum() * 0.8)]
+    spoiled_rate = rate.copy()
+    spoiled_rate.loc[spoiled_rate.index >= cut_date] *= 2.0
+    spoiled_ctx = enrich_context(spoiled_rate, panel[["USD", "KZT"]].iloc[:900])
+    purged_spoiled = LearnedMinimum(val_purge=10).fit(spoiled_rate, spoiled_ctx)
+    p1 = purged.model_.predict_proba(x[ok].iloc[:100])[:, 1]
+    p2 = purged_spoiled.model_.predict_proba(x[ok].iloc[:100])[:, 1]
+    assert np.allclose(p1, p2)
+
+    # объединённая модель тоже принимает val_purge и отсекает зазор у всех коридоров
+    pooled_0 = LearnedMinimumPooled().fit(rate, ctx)
+    pooled_10 = LearnedMinimumPooled(val_purge=10).fit(rate, ctx)
+    assert pooled_10.train_rows_ < pooled_0.train_rows_
