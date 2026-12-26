@@ -37,6 +37,7 @@
 
 pub mod calendar;
 pub mod dip;
+pub mod features;
 pub mod level;
 pub mod momentum;
 pub mod reversal;
@@ -45,5 +46,5 @@ mod rule;
 pub mod seasonality;
 pub mod storm;
 
-pub use rolling::{RollingMean, RollingStd, RollingWindow};
+pub use rolling::{RollingMean, RollingStd, RollingWindow, pct_rank};
 pub use rule::{Bounds, Causal, Field, Fields, Hit, Rule, Scalar, label, observe, scan};

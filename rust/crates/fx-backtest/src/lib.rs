@@ -8,5 +8,5 @@ mod records;
 
 pub use calendar::{CalendarRow, calendar_matrix};
 pub use calibrate::{Calibrated, calibrate};
-pub use engine::{CorridorRun, EngineError, run_corridor};
+pub use engine::{CorridorRun, EngineError, Grid, run_corridor};
 pub use records::{CalibrationRow, Imported, MatrixRow, Payload, SignalRow};

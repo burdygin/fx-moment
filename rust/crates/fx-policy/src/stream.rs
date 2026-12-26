@@ -1,6 +1,6 @@
 //! Оценка итогового потока (`combine/evaluate.py`). История отправок переходит через окна.
 
-use fx_backtest::{MatrixRow, SignalRow};
+use fx_backtest::{Grid, MatrixRow, SignalRow};
 use fx_domain::{Corridor, Horizon, Panel, Scenario, Tolerance};
 use fx_eval::{Base, Clumpiness, Metrics, Split, clumpiness, evaluate, frequency_per_week};
 use fx_indicators::{observe, storm};
@@ -47,6 +47,7 @@ pub fn evaluate_stream(
     signals: &[SignalRow],
     matrix: &[MatrixRow],
     params: PolicyParams,
+    grid: Grid,
 ) -> Stream {
     let series = panel.series(corridor.currency());
     let len = splits.last().map_or(0, |s| series.count_until(s.test.last));
@@ -104,8 +105,8 @@ pub fn evaluate_stream(
             if events.is_empty() {
                 continue;
             }
-            for h in Horizon::ALL {
-                for tolerance in Tolerance::MATRIX {
+            for &h in grid.horizons() {
+                for &tolerance in grid.tolerances() {
                     let metrics = evaluate(
                         series,
                         &events,

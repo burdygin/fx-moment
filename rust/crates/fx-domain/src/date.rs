@@ -83,6 +83,17 @@ impl PubDate {
         self.0.day().unsigned_abs()
     }
 
+    /// День недели: понедельник — 0.
+    pub fn weekday(self) -> u8 {
+        self.0.weekday().to_monday_zero_offset().unsigned_abs()
+    }
+
+    /// Та же дата на `years` лет раньше; 29 февраля в невисокосный год — 28-е.
+    pub fn years_earlier(self, years: u8) -> Result<Self, DateError> {
+        let year = self.year() - i16::from(years);
+        Self::new(year, self.month(), self.day()).or_else(|_| Self::new(year, self.month(), 28))
+    }
+
     pub fn month_id(self) -> MonthId {
         MonthId::new(self.year(), self.month())
     }

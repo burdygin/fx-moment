@@ -17,6 +17,8 @@ pub enum PanelError {
     Unordered(PubDate),
     #[error("в снимке нет ни одной записи по {0}")]
     MissingCurrency(Currency),
+    #[error("столбец {0} длиннее оси дат")]
+    Longer(Currency),
 }
 
 impl RateSeries {
@@ -180,6 +182,43 @@ impl PanelBuilder {
 }
 
 impl Panel {
+    /// Панель по готовым столбцам на общей оси. Столбец короче оси начинается позже неё
+    /// (значения прижаты к концу); нужны все валюты.
+    pub fn from_columns(
+        dates: Vec<PubDate>,
+        values: Vec<(Currency, Vec<Rate>)>,
+    ) -> Result<Self, PanelError> {
+        let mut columns = BTreeMap::new();
+        for (currency, rates) in values {
+            let start = dates
+                .len()
+                .checked_sub(rates.len())
+                .ok_or(PanelError::Longer(currency))?;
+            let series = RateSeries::new(dates[start..].iter().copied().zip(rates))?;
+            columns.insert(currency, series);
+        }
+        for &currency in Currency::ALL {
+            if columns.get(&currency).is_none_or(RateSeries::is_empty) {
+                return Err(PanelError::MissingCurrency(currency));
+            }
+        }
+        Ok(Self { dates, columns })
+    }
+
+    /// Первые `len` дней оси — панель, какой она была на ту дату.
+    pub fn truncated(&self, len: usize) -> Self {
+        let len = len.min(self.dates.len());
+        let last = len.checked_sub(1).map(|i| self.dates[i]);
+        Self {
+            dates: self.dates[..len].to_vec(),
+            columns: self
+                .columns
+                .iter()
+                .map(|(&c, s)| (c, s.truncated(last.map_or(0, |d| s.count_until(d)))))
+                .collect(),
+        }
+    }
+
     /// Ось публикации: объединение дней по всем валютам.
     pub fn dates(&self) -> &[PubDate] {
         &self.dates

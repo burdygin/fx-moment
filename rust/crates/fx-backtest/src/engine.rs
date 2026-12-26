@@ -40,7 +40,33 @@ struct Kind {
     speed: Speed,
 }
 
-/// Все горизонты и допуски для событий одного окна.
+/// Какие горизонты и допуски считать.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Grid {
+    /// Все — как в `matrix.csv`.
+    #[default]
+    Full,
+    /// Только горизонт калибровки и рабочий допуск: по ним сводка и ранг потока.
+    Primary,
+}
+
+impl Grid {
+    pub fn horizons(self) -> &'static [Horizon] {
+        match self {
+            Self::Full => &Horizon::ALL,
+            Self::Primary => &[Horizon::CALIBRATION],
+        }
+    }
+
+    pub fn tolerances(self) -> &'static [Tolerance] {
+        match self {
+            Self::Full => &Tolerance::MATRIX,
+            Self::Primary => &[Tolerance::PRIMARY],
+        }
+    }
+}
+
+/// Горизонты и допуски сетки для событий одного окна.
 fn matrix_rows(
     out: &mut Vec<MatrixRow>,
     series: &RateSeries,
@@ -48,9 +74,10 @@ fn matrix_rows(
     split: Split,
     kind: &Kind,
     events: &[usize],
+    grid: Grid,
 ) {
-    for h in Horizon::ALL {
-        for tolerance in Tolerance::MATRIX {
+    for &h in grid.horizons() {
+        for &tolerance in grid.tolerances() {
             let metrics = evaluate(
                 series,
                 events,
@@ -82,6 +109,7 @@ fn run_rule<R: Rule>(
     corridor: Corridor,
     series: &RateSeries,
     splits: &[Split],
+    grid: Grid,
 ) -> Result<(), EngineError> {
     let (y, m, d) = ANALYSIS_START;
     let eval_start = PubDate::new(y, m, d).map_err(|_| EngineError::Calendar)?;
@@ -136,7 +164,15 @@ fn run_rule<R: Rule>(
             });
         }
         let events: Vec<usize> = inside.iter().map(|h| h.at).collect();
-        matrix_rows(&mut out.matrix, series, corridor, split, &kind, &events);
+        matrix_rows(
+            &mut out.matrix,
+            series,
+            corridor,
+            split,
+            &kind,
+            &events,
+            grid,
+        );
     }
     Ok(())
 }
@@ -148,6 +184,7 @@ fn run_imported(
     series: &RateSeries,
     splits: &[Split],
     imported: &[Imported],
+    grid: Grid,
 ) -> Result<(), EngineError> {
     let mine: Vec<&Imported> = imported.iter().filter(|s| s.corridor == corridor).collect();
     let mut positions = Vec::with_capacity(mine.len());
@@ -198,7 +235,15 @@ fn run_imported(
             .map(|(_, &at)| at)
             .collect();
         events.sort_unstable();
-        matrix_rows(&mut out.matrix, series, corridor, split, &kind, &events);
+        matrix_rows(
+            &mut out.matrix,
+            series,
+            corridor,
+            split,
+            &kind,
+            &events,
+            grid,
+        );
     }
     Ok(())
 }
@@ -210,14 +255,15 @@ pub fn run_corridor(
     series: &RateSeries,
     splits: &[Split],
     imported: &[Imported],
+    grid: Grid,
 ) -> Result<CorridorRun, EngineError> {
     let mut out = CorridorRun::default();
-    run_rule::<Momentum>(&mut out, corridor, series, splits)?;
-    run_rule::<Level>(&mut out, corridor, series, splits)?;
-    run_rule::<Reversal>(&mut out, corridor, series, splits)?;
-    run_rule::<Seasonality>(&mut out, corridor, series, splits)?;
-    run_rule::<Dip>(&mut out, corridor, series, splits)?;
-    run_imported(&mut out, corridor, series, splits, imported)?;
+    run_rule::<Momentum>(&mut out, corridor, series, splits, grid)?;
+    run_rule::<Level>(&mut out, corridor, series, splits, grid)?;
+    run_rule::<Reversal>(&mut out, corridor, series, splits, grid)?;
+    run_rule::<Seasonality>(&mut out, corridor, series, splits, grid)?;
+    run_rule::<Dip>(&mut out, corridor, series, splits, grid)?;
+    run_imported(&mut out, corridor, series, splits, imported, grid)?;
     out.signals.sort_by_key(|s| (s.date, s.indicator.as_str()));
     Ok(out)
 }
