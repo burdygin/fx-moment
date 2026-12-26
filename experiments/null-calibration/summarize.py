@@ -14,6 +14,10 @@ import pandas as pd
 
 KINDS = {"day", "block"}
 HISTORIES = 200  # по каждому виду, ADR-0014
+RULES = {
+    *("stream", "level", "ml_localmin", "dip_vs_trend", "momentum", "reversal", "seasonality"),
+    *("calendar:day25", "calendar:day20-25", "stand:FINAL", "stand:level0.35", "stand:level1.0"),
+}
 
 
 def main() -> None:
@@ -28,7 +32,9 @@ def main() -> None:
     if not np.isfinite(df[["lift", "excess_bps"]]).all().all():
         raise SystemExit("в расчёте есть пропуски или бесконечности")
     plan = {(k, s) for k in KINDS for s in range(HISTORIES)}
-    for rule in sorted(set(real.index) | set(null["rule"])):
+    if found := (set(real.index) | set(null["rule"])) ^ RULES:
+        raise SystemExit(f"набор правил не тот, расходятся: {sorted(found)}")
+    for rule in sorted(RULES):
         got = set(null.loc[null["rule"] == rule, ["kind", "seed"]].itertuples(index=False, name=None))
         if rule not in real.index or got != plan:
             raise SystemExit(f"{rule}: историй {len(got & plan)} из {len(plan)}, лишних {len(got - plan)}")
