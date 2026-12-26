@@ -77,3 +77,17 @@ def test_spread_samples_respects_until_upper_bound():
     assert len(s) > 100
     assert s.index.max() <= pd.Timestamp("2021-06-30")
     assert s.max() == pytest.approx(10.0, abs=1e-6)
+
+
+def test_centered_spread_noise_keeps_expected_benefit_and_p90_reduces_it(panel):
+    """Симметричный и правоскошенный шум спреда с нулевым средним не меняет ожидаемую выгоду
+    (без вклада выпуклости 1/(1+ε)), а точка девятого дециля p90 выгоду уменьшает."""
+    signals = _level_signals(panel)
+    sym = np.tile([-100.0, 0.0, 100.0], 100)
+    skewed = np.concatenate([np.full(200, 2.0), np.full(60, 40.0), np.full(40, 350.0)])
+    for arr in (sym, skewed):
+        table = execution.execution_survival_table(signals, None, panel, {"CNY": pd.Series(arr)})
+        row = table[(table["corridor"] == "TJS") & (table["source"] == "level")].iloc[0]
+        assert row["benefit_fwd_exec_bps"] == pytest.approx(row["benefit_fwd_bps"], abs=1e-9)
+        assert row["spread_p90_dev_bps"] > 0
+        assert row["benefit_fwd_at_p90_spread_bps"] < row["benefit_fwd_bps"]

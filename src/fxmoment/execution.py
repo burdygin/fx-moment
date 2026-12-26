@@ -239,10 +239,13 @@ def _at_execution(x: np.ndarray, samples: np.ndarray | None, tol_bps: float) -> 
     center = float(raw.mean())
     eps = (raw - center) / 1e4
     ratio = x[:, None] / (1 + eps[None, :])
+    # Выгода считается без вклада выпуклости 1/(1+ε): при центрированном ε среднее по
+    # x·(1 − ε) − 1 совпадает с выгодой по фиксингу; p90 и доли попаданий используют точное отношение.
+    benefit_exec = float(((x[:, None] * (1 - eps[None, :]) - 1) * 1e4).mean())
     p90 = float(np.quantile(eps, 0.9))
     out.update(
         {
-            "benefit_fwd_exec_bps": float(((ratio - 1) * 1e4).mean()),
+            "benefit_fwd_exec_bps": benefit_exec,
             "hit_mean_exec": float((ratio >= thr).mean()),
             "share_positive_exec": float((ratio > 1).mean()),
             "benefit_fwd_at_p90_spread_bps": float(((x / (1 + p90) - 1) * 1e4).mean()),
