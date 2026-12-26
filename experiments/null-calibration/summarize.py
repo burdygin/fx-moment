@@ -1,6 +1,8 @@
 """Место настоящего результата среди случайных историй и порог ADR-0014.
 
-    uv run python experiments/null-calibration/summarize.py <out-*.csv …>
+    uv run python experiments/null-calibration/summarize.py [out-*.csv …]
+
+Без аргументов берёт опубликованный набор results/histories.csv. Свод пишет в results/summary.csv.
 
 Правило отличимо от случайности, если его выгода выше 95-го перцентиля в обоих видах рядов.
 Свод не строится, пока набор неполон: нужны обе разновидности рядов, числа 0…199 и конечные значения."""
@@ -8,10 +10,12 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+RESULTS = Path(__file__).with_name("results")
 KINDS = {"day", "block"}
 HISTORIES = 200  # по каждому виду, ADR-0014
 RULES = {
@@ -21,7 +25,8 @@ RULES = {
 
 
 def main() -> None:
-    df = pd.concat([pd.read_csv(p) for p in sys.argv[1:]], ignore_index=True)
+    paths = sys.argv[1:] or [RESULTS / "histories.csv"]
+    df = pd.concat([pd.read_csv(p) for p in paths], ignore_index=True)
     real = df[df["kind"] == "real"].groupby("rule")
     if (real[["lift", "excess_bps"]].nunique() > 1).any().any():
         raise SystemExit("контроль: строки real разошлись между частями")
@@ -57,7 +62,13 @@ def main() -> None:
         )
     out = pd.DataFrame(rows)
     out["passes"] = out["real_bps"] > out["bps_p95"]
+    out.to_csv(RESULTS / "summary.csv", index=False)
     print(out.round(3).to_string(index=False))
+    best = null.pivot(index=["kind", "seed"], columns="rule", values="excess_bps").max(axis=1)
+    top = real["excess_bps"].max()
+    print(
+        f"лучшее из {len(RULES)} правил не ниже {top:.1f} бп:", (best >= top).groupby("kind").mean().to_dict()
+    )
     both = out.groupby("rule")["passes"].all()
     print("отличимы от случайности:", ", ".join(both[both].index) or "ни одно")
 
