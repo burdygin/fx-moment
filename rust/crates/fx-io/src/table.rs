@@ -25,6 +25,14 @@ pub enum IoError {
     Panel(#[from] fx_domain::PanelError),
 }
 
+/// Текстовый файл целиком.
+pub fn read_text(path: &Path) -> Result<String, IoError> {
+    std::fs::read_to_string(path).map_err(|source| IoError::Open {
+        path: path.display().to_string(),
+        source,
+    })
+}
+
 /// CSV с заголовком, прочитанный целиком.
 #[derive(Debug)]
 pub struct Table {

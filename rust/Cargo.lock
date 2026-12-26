@@ -42,7 +42,9 @@ dependencies = [
  "fx-eval",
  "fx-indicators",
  "fx-io",
+ "fx-null",
  "fx-policy",
+ "fx-stand",
  "serde_json",
  "thiserror",
 ]
