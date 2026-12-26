@@ -59,7 +59,7 @@ flowchart LR
 - **Случайные ряды как вторая база.** Правила «курс низкий» обгоняют случайный день даже там, где курс непредсказуем. Поэтому рядом с результатом стоит распределение того же числа на 400 случайных рядах ([ADR-0014](docs/decisions/0014-null-calibration.md)).
 - **Правила проверки записаны до расчёта.** Что считаем, на каких годах и какой вывод при каком исходе, опубликовано раньше первого прогона на новых данных ([ADR-0013](docs/decisions/0013-forward-test-protocol.md)).
 - **Две реализации.** Ядро переписано на Rust и сверено с Python по семи таблицам отчёта ([rust/](rust/README.md)); что в сверку не входит, сказано там же.
-- **Воспроизводимость.** 169 автотестов; отчёты пересобираются из чистого клона с теми же числами ([протокол проверки](docs/process/clean-clone-check.md)). В двух таблицах формы потока при пересборке добавляется нулевой столбец `holiday_blocked`: фильтр появился после сборки отчётов и по умолчанию выключен.
+- **Воспроизводимость.** 180 автотестов; отчёты пересобираются из чистого клона с теми же числами ([протокол проверки](docs/process/clean-clone-check.md)). В двух таблицах формы потока при пересборке добавляется нулевой столбец `holiday_blocked`: фильтр появился после сборки отчётов и по умолчанию выключен.
 
 ## Прототип
 
@@ -75,7 +75,7 @@ flowchart LR
 
 ```bash
 git clone https://github.com/burdygin/fx-moment.git && cd fx-moment
-uv sync --group dev && uv run pytest                 # ~4 мин, 166 тестов
+uv sync --group dev && uv run pytest                 # ~4 мин, 180 тестов
 uv run fxmoment backtest && uv run fxmoment analyze  # ~3 мин и ~30 с
 uv run fxmoment signals --as-of 2026-06-22 --decide  # что система решила бы в этот день
 uv run fxmoment check-texts                          # нет ли в текстах прогнозов и обещаний
@@ -102,11 +102,12 @@ cd rust && cargo run --release --bin fxm -- parity
 | Путь | Что внутри |
 |---|---|
 | [src/fxmoment/](src/fxmoment/) | Пакет: данные, индикаторы, разметка, метрики, бэктест, политика потока, тексты, аналитика и CLI |
-| [tests/](tests/) | 166 автотестов, включая проверку отсутствия утечек будущего в `test_no_lookahead.py` |
+| [tests/](tests/) | 180 автотестов, включая проверку отсутствия утечек будущего в `test_no_lookahead.py` |
 | [reports/latest/](reports/latest/README.md) | Сводка основного прогона и подпапка `analysis/` с разборами и графиками |
 | [experiments/logreg-v1/](experiments/logreg-v1/README.md) | Исследовательский стенд модели-агрегатора и результаты 143 вариантов |
 | [experiments/forward-check/](experiments/forward-check/README.md) | Проверка на 2015–2020 годах и втором полугодии 2026-го |
 | [experiments/null-calibration/](experiments/null-calibration/README.md) | Те же правила на случайных рядах |
+| [reports/v2/](reports/v2/README.md) | Таблицы, пересобранные после проверки кода |
 | [rust/](rust/README.md) | Ядро на Rust и команда `fxm` |
 | [data/raw/](data/raw/) | Снимки курсов ЦБ РФ, часовых свечей и фьючерсов Мосбиржи |
 | [prototype/](prototype/README.md) | Статические HTML-прототипы экранов уведомления, пути перевода и просмотра на дату |
