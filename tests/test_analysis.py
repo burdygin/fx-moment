@@ -480,3 +480,24 @@ def test_analysis_readme_client_window_tables_include_family_column():
     assert "| family |" in section
     assert "| wait | push |" in section and "| accelerate | push |" in section
     assert "| TJS | wait |" in section and "| TJS | accelerate |" in section
+
+
+def test_docs_numbers_match_tables():
+    """Находки 9.4–9.5 и уточнения выводов: числа в документах приведены к таблицам отчётов."""
+    from fxmoment.data.store import repo_root
+
+    root = repo_root()
+    adr4 = (root / "docs/decisions/0004-walk-forward-and-stability.md").read_text(encoding="utf-8")
+    assert "1,045" not in adr4 and "1,041" in adr4
+    assert "reports/v2/calibration_vs_fixed.csv" in adr4
+
+    lim = (root / "docs/product/limitations.md").read_text(encoding="utf-8")
+    status = (root / "docs/STATUS.md").read_text(encoding="utf-8")
+    assert "16–74 %" not in lim and "15–74 %" in lim
+    assert "16–74 %" not in status and "15–74 %" in status
+
+    adr11 = (root / "docs/decisions/0011-baseline-stratification.md").read_text(encoding="utf-8")
+    assert "reports/v2/monthly_baseline.csv" in adr11 and "UZS" in adr11
+
+    ev = (root / "docs/decisions/evening-gate-experiment.md").read_text(encoding="utf-8")
+    assert "1 349" in ev and "reports/v2/evening_gate.csv" in ev
