@@ -483,7 +483,7 @@ def test_analysis_readme_client_window_tables_include_family_column():
 
 
 def test_docs_numbers_match_tables():
-    """Находки 9.4–9.5 и уточнения выводов: числа в документах приведены к таблицам отчётов."""
+    """Числа в документах согласованы с таблицами отчётов."""
     from fxmoment.data.store import repo_root
 
     root = repo_root()

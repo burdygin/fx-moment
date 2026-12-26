@@ -1,4 +1,4 @@
-"""Пересборка затронутых аудитом таблиц в `reports/v2/` без изменения `reports/latest/`.
+"""Пересборка обновлённых таблиц `v2` без изменения `reports/latest/`.
 
 Команда запуска из корня репозитория:
     OMP_NUM_THREADS=2 uv run python reports/v2/build.py
@@ -26,7 +26,7 @@ class LearnedMinimumPurged10(LearnedMinimum):
 
 
 def build_ml_purge_table(panel: pd.DataFrame) -> pd.DataFrame:
-    """Находка 8: замер `val_purge=0` (по умолчанию) против `val_purge=10` на 11 полугодиях."""
+    """Замер внутреннего зазора `val_purge=0` (по умолчанию) против `val_purge=10` на 11 полугодиях."""
     res0 = run_backtest(panel, indicators=(LearnedMinimum,), horizons=(20,), tolerances=(25.0,))
     res10 = run_backtest(panel, indicators=(LearnedMinimumPurged10,), horizons=(20,), tolerances=(25.0,))
     s0 = res0.summary(h=20, tol_bps=25.0).set_index("corridor")
