@@ -1,5 +1,5 @@
 //! `fxm parity` — сверка с эталоном Python; `fxm null` — правила на случайных историях;
-//! `fxm stand` — варианты стенда.
+//! `fxm stand` — варианты стенда; `fxm check-null` — сверка стенда и историй.
 //! Коды: 0 — сделано и сошлось, 2 — расхождения, 1 — сделать не удалось.
 
 use std::error::Error;
@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use std::thread::available_parallelism;
 use std::time::Instant;
 
-use fx_cli::{HEADER, Job, csv_line, parity, parse_specs, run_jobs};
+use fx_cli::{HEADER, Job, check_null, csv_line, parity, parse_specs, run_jobs};
 use fx_domain::Panel;
 use fx_eval::walk_forward;
 use fx_io::{read_cbr_panel, read_panel_csv, read_text};
@@ -21,7 +21,8 @@ const USAGE: &str = "использование:
   fxm parity [--root КАТАЛОГ]
   fxm null [--kind day|block|both|real] [--seeds A..B] [--specs ФАЙЛ…] [--skip-unsupported]
            [--threads N] [--panel CSV] [--root КАТАЛОГ]
-  fxm stand --specs ФАЙЛ… [--skip-unsupported] [--panel CSV] [--root КАТАЛОГ] [--events]";
+  fxm stand --specs ФАЙЛ… [--skip-unsupported] [--panel CSV] [--root КАТАЛОГ] [--events]
+  fxm check-null --oracle КАТАЛОГ --reference CSV";
 
 #[derive(Debug, Default)]
 struct Args {
@@ -31,6 +32,8 @@ struct Args {
     seeds: Option<Range<u64>>,
     specs: Vec<PathBuf>,
     threads: Option<usize>,
+    oracle: Option<PathBuf>,
+    reference: Option<PathBuf>,
     skip_unsupported: bool,
     events: bool,
 }
@@ -66,6 +69,8 @@ fn arguments(list: &[String]) -> Option<Args> {
                     "--kind" => out.kind = Some(value.clone()),
                     "--seeds" => out.seeds = Some(seeds(value)?),
                     "--threads" => out.threads = Some(value.parse().ok().filter(|n| *n > 0)?),
+                    "--oracle" => out.oracle = Some(value.into()),
+                    "--reference" => out.reference = Some(value.into()),
                     _ => return None,
                 }
             }
@@ -199,6 +204,14 @@ fn run(command: &str, args: &Args) -> Result<usize, Box<dyn Error>> {
     Ok(match command {
         "parity" => {
             let report = parity(&root(args))?;
+            println!("{report}");
+            report.mismatches()
+        }
+        "check-null" => {
+            let (Some(oracle), Some(reference)) = (&args.oracle, &args.reference) else {
+                return Err(USAGE.into());
+            };
+            let report = check_null(oracle, reference)?;
             println!("{report}");
             report.mismatches()
         }
