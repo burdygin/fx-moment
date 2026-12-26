@@ -370,3 +370,64 @@ def test_monthly_baseline_uses_half_year_and_month_block_bootstrap(panel):
         BacktestResult(sig_one, pd.DataFrame(), pd.DataFrame(), one), panel
     )
     assert np.isnan(t_one.iloc[0]["excess_diff_ci_lo"]) and np.isnan(t_one.iloc[0]["excess_diff_ci_hi"])
+
+
+def test_calibration_vs_fixed_all_excludes_unchanged_and_reversal():
+    """Строка `all` в calibration_vs_fixed строится только по правилам BUY_NOW, которые реально
+    различаются между прогонами: неизменный `ml_localmin` и `reversal` (WINDOW_CLOSING) идут
+    отдельными строками и не смещают `all`."""
+
+    def make(lvl_n, lvl_hit, rev_hit):
+        rows = []
+        for corridor in ("KZT", "TJS"):
+            for split in range(6):
+                rows.extend(
+                    [
+                        {
+                            "corridor": corridor,
+                            "indicator": "level",
+                            "scenario": "BUY_NOW",
+                            "split": split,
+                            "h": 20,
+                            "tol_bps": 25.0,
+                            "hit_mean": lvl_hit,
+                            "base_mean": 0.5,
+                            "n_scored": lvl_n,
+                        },
+                        {
+                            "corridor": corridor,
+                            "indicator": "ml_localmin",
+                            "scenario": "BUY_NOW",
+                            "split": split,
+                            "h": 20,
+                            "tol_bps": 25.0,
+                            "hit_mean": 0.9,
+                            "base_mean": 0.5,
+                            "n_scored": 40,
+                        },
+                        {
+                            "corridor": corridor,
+                            "indicator": "reversal",
+                            "scenario": "WINDOW_CLOSING",
+                            "split": split,
+                            "h": 20,
+                            "tol_bps": 25.0,
+                            "hit_mean": rev_hit,
+                            "base_mean": 0.5,
+                            "n_scored": 20,
+                        },
+                    ]
+                )
+        return pd.DataFrame(rows)
+
+    # у level точность одинакова (0.50 vs 0.50), но меняется число событий (100 vs 20) —
+    # при попадании неизменного ml_localmin (hit=0.9) в `all` его вес в fixed вырос бы и создал
+    # ложную разницу; а reversal имеет другой сценарий WINDOW_CLOSING
+    a = make(lvl_n=100, lvl_hit=0.50, rev_hit=0.40)
+    b = make(lvl_n=20, lvl_hit=0.50, rev_hit=0.80)
+    out = analysis.calibration_vs_fixed(a, b, n_boot=200).set_index("indicator")
+    assert {"level", "ml_localmin", "reversal", "all"} <= set(out.index)
+    assert out.loc["all", "events_calibrated"] == out.loc["level", "events_calibrated"]
+    assert out.loc["all", "events_fixed"] == out.loc["level", "events_fixed"]
+    assert out.loc["all", "diff_fixed_minus_calibrated"] == pytest.approx(0.0, abs=1e-9)
+    assert out.loc["all", "better"] == "разницы нет"

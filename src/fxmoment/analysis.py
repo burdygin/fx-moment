@@ -27,6 +27,7 @@ from fxmoment.config import (
     FREQUENCY_BAND,
     PRIMARY_TOL_BPS,
     SHOCK_REGIME,
+    WINDOW_CLOSING,
 )
 from fxmoment.data.store import repo_root
 from fxmoment.indicators import BASE_INDICATORS, Indicator, Level
@@ -736,6 +737,46 @@ def read_interval(
     return np.where(lo > 0, above, np.where(hi < 0, below, none))
 
 
+def _differing_buy_now_indicators(
+    matrix: pd.DataFrame, fixed_matrix: pd.DataFrame, h: int, tol_bps: float
+) -> list[str]:
+    """Правила BUY_NOW, чьи метрики или число событий реально различаются между двумя прогонами.
+
+    Неизменные индикаторы (`ml_localmin` при `--fixed-params`) и индикаторы другого сценария
+    (`reversal`, `WINDOW_CLOSING`) исключаются из сводной строки `all`, чтобы неизменная часть не
+    меняла вес при падении объёма событий и чтобы не смешивались разные определения попадания."""
+    ma = matrix[(matrix["h"] == h) & (matrix["tol_bps"] == tol_bps)]
+    mb = fixed_matrix[(fixed_matrix["h"] == h) & (fixed_matrix["tol_bps"] == tol_bps)]
+    cols = ["n_scored", "hit_mean", "base_mean"]
+    keep: list[str] = []
+    for ind in sorted(set(ma["indicator"]) & set(mb["indicator"])):
+        ga = ma[ma["indicator"] == ind].sort_values(["corridor", "split"]).reset_index(drop=True)
+        gb = mb[mb["indicator"] == ind].sort_values(["corridor", "split"]).reset_index(drop=True)
+        if "scenario" in ga.columns:
+            if (ga["scenario"] == WINDOW_CLOSING).any():
+                continue
+        elif ind == "reversal":
+            continue
+        if (
+            len(ga) == len(gb)
+            and (ga[["corridor", "split"]].values == gb[["corridor", "split"]].values).all()
+        ):
+            same = all(
+                np.allclose(
+                    ga[c].to_numpy(dtype=float),
+                    gb[c].to_numpy(dtype=float),
+                    rtol=0.0,
+                    atol=1e-12,
+                    equal_nan=True,
+                )
+                for c in cols
+            )
+            if same:
+                continue
+        keep.append(str(ind))
+    return keep
+
+
 def calibration_vs_fixed(
     matrix: pd.DataFrame,
     fixed_matrix: pd.DataFrame,
@@ -748,14 +789,28 @@ def calibration_vs_fixed(
     `paired_pooled_both` в прежних именах столбцов, интервал по парам «коридор × окно» и рядом
     по окнам (`*_by_window`, 11 блоков).
 
-    Раньше эти интервалы считались вручную и жили только в тексте `docs/STATUS.md` — то есть числа
-    отчёта не было, а утверждение было (аудит 03.09). Теперь оно есть здесь и в `README.md`.
-
-    Строка `all` — суммарно по всем правилам. У обучаемого индикатора разницы нет по построению:
-    `--fixed-params` трогает только правила, модель обучается одинаково."""
-    cmp = paired_pooled_both(matrix, fixed_matrix, h=h, tol_bps=tol_bps, n_boot=n_boot, seed=seed)
-    if not len(cmp):
-        return cmp
+    Строка `all` — только по правилам `BUY_NOW`, которые реально различаются между прогонами.
+    Неизменный `ml_localmin` (`--fixed-params` трогает только правила) и `reversal`
+    (`WINDOW_CLOSING`, другое определение попадания) выведены отдельными строками и в `all` не
+    входят."""
+    cmp_all = paired_pooled_both(matrix, fixed_matrix, h=h, tol_bps=tol_bps, n_boot=n_boot, seed=seed)
+    if not len(cmp_all):
+        return cmp_all
+    per_ind = cmp_all[cmp_all["indicator"] != "all"].copy()
+    included = _differing_buy_now_indicators(matrix, fixed_matrix, h, tol_bps)
+    if included:
+        sub = paired_pooled_both(
+            matrix[matrix["indicator"].isin(included)],
+            fixed_matrix[fixed_matrix["indicator"].isin(included)],
+            h=h,
+            tol_bps=tol_bps,
+            n_boot=n_boot,
+            seed=seed,
+        )
+        all_row = sub[sub["indicator"] == "all"]
+        cmp = pd.concat([per_ind, all_row], ignore_index=True)
+    else:
+        cmp = per_ind.reset_index(drop=True)
     out = pd.DataFrame(
         {
             "indicator": cmp["indicator"],
@@ -1583,8 +1638,10 @@ def _analysis_readme(
         "коридоров пятью наблюдениями, то есть уже, чем он есть; второй честнее к общему фактору, но по 11 "
         "блокам груб. Столбцы `better*` читают интервал: «разницы нет» значит, что он содержит ноль.",
         "",
-        "У обучаемого индикатора разницы нет по построению: `--fixed-params` трогает только правила, "
-        "модель обучается одинаково. Контроль смещён в пользу априорных точек — они заданы до сетки, "
+        "Строка `all` суммирует только правила `BUY_NOW`, которые реально различаются между "
+        "прогонами: неизменный `ml_localmin` (`--fixed-params` трогает только правила) и "
+        "`reversal` (`WINDOW_CLOSING`, другое определение попадания) стоят отдельными строками и в "
+        "`all` не входят. Контроль смещён в пользу априорных точек — они заданы до сетки, "
         "но не до данных.",
         "",
         (
