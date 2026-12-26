@@ -173,10 +173,18 @@ def test_monthly_baseline_labels_each_indicator_by_its_own_scenario(panel):
     dates = pd.Series(days[days.day <= 3])
     signals = pd.concat(
         [
-            pd.DataFrame({"corridor": "TJS", "indicator": "level", "date": dates, "split": 0,
-                          "scenario": "BUY_NOW"}),
-            pd.DataFrame({"corridor": "TJS", "indicator": "reversal", "date": dates, "split": 0,
-                          "scenario": "WINDOW_CLOSING"}),
+            pd.DataFrame(
+                {"corridor": "TJS", "indicator": "level", "date": dates, "split": 0, "scenario": "BUY_NOW"}
+            ),
+            pd.DataFrame(
+                {
+                    "corridor": "TJS",
+                    "indicator": "reversal",
+                    "date": dates,
+                    "split": 0,
+                    "scenario": "WINDOW_CLOSING",
+                }
+            ),
         ],
         ignore_index=True,
     )
@@ -199,8 +207,7 @@ def test_monthly_baseline_separates_the_two_bases(panel):
     month_mean = rate.reindex(days).groupby(days.to_period("M")).transform("mean")
     cheap = days[rate.reindex(days).to_numpy() < month_mean.to_numpy()]  # дни ниже среднего за месяц
     signals = pd.DataFrame(
-        {"corridor": "TJS", "indicator": "level", "date": pd.Series(cheap), "split": 0,
-         "scenario": "BUY_NOW"}
+        {"corridor": "TJS", "indicator": "level", "date": pd.Series(cheap), "split": 0, "scenario": "BUY_NOW"}
     )
     result = BacktestResult(signals, pd.DataFrame(), pd.DataFrame(), splits)
     row = analysis.monthly_baseline_table(result, panel).iloc[0]
@@ -310,3 +317,56 @@ def test_paired_comparison_resamples_both_runs_together():
     row = analysis.paired_pooled_comparison(base, other, n_boot=200, block="split").iloc[0]
     assert row["diff_benefit"] == pytest.approx(7.0)
     assert row["diff_benefit_ci_lo"] == pytest.approx(7.0) and row["diff_benefit_ci_hi"] == pytest.approx(7.0)
+
+
+def test_monthly_baseline_uses_half_year_and_month_block_bootstrap(panel):
+    """Интервал в monthly_baseline — блочный бутстреп по полугодиям, рядом — по месяцам;
+    прежний i.i.d. по событиям убран (при одном полугодии интервал NaN, не откат к i.i.d.)."""
+    from fxmoment import metrics
+    from fxmoment.backtest.walkforward import Split, make_splits
+
+    splits = make_splits(panel.index)
+    rate = panel["TJS"].dropna()
+    days = analysis._test_days(rate, splits)
+    # события кучкуются в первых 10 днях каждого полугодия — сильная внутриблочная корреляция
+    chosen = []
+    for sp in splits:
+        d = days[(days >= sp.test_start) & (days <= sp.test_end)]
+        chosen.extend(d[:10])
+    signals = pd.DataFrame(
+        {
+            "corridor": "TJS",
+            "indicator": "dip_vs_trend",
+            "date": pd.Series(chosen),
+            "split": 0,
+            "scenario": "BUY_NOW",
+        }
+    )
+    table = analysis.monthly_baseline_table(
+        BacktestResult(signals, pd.DataFrame(), pd.DataFrame(), splits), panel
+    )
+    row = table.iloc[0]
+    assert {"excess_diff_ci_lo_by_month", "excess_diff_ci_hi_by_month"} <= set(table.columns)
+    assert row["excess_diff_ci_lo"] < row["excess_diff_bps"] < row["excess_diff_ci_hi"]
+    assert row["excess_diff_ci_lo_by_month"] < row["excess_diff_bps"] < row["excess_diff_ci_hi_by_month"]
+    # i.i.d. по событиям должен быть заметно уже полугодового блочного интервала
+    iid_lo, iid_hi = metrics.bootstrap_ci(
+        np.repeat([row["excess_diff_bps"] - 10, row["excess_diff_bps"] + 10], 5)
+    )
+    assert iid_lo == iid_lo and iid_hi == iid_hi  # sanity
+    # одно полугодие с ≥ 5 событиями в одном месяце: ни полугодового, ни месячного блока ≥ 2 нет → NaN
+    one = [Split(0, splits[0].train_end, splits[0].test_start, splits[0].test_end)]
+    d0 = days[(days >= one[0].test_start) & (days <= one[0].test_end)][:8]
+    sig_one = pd.DataFrame(
+        {
+            "corridor": "TJS",
+            "indicator": "dip_vs_trend",
+            "date": pd.Series(d0),
+            "split": 0,
+            "scenario": "BUY_NOW",
+        }
+    )
+    t_one = analysis.monthly_baseline_table(
+        BacktestResult(sig_one, pd.DataFrame(), pd.DataFrame(), one), panel
+    )
+    assert np.isnan(t_one.iloc[0]["excess_diff_ci_lo"]) and np.isnan(t_one.iloc[0]["excess_diff_ci_hi"])

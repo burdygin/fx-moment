@@ -82,6 +82,34 @@ def block_bootstrap_ci(
     return (float(np.quantile(means, alpha / 2)), float(np.quantile(means, 1 - alpha / 2)))
 
 
+def block_bootstrap_ci_by(
+    values: np.ndarray,
+    blocks: np.ndarray,
+    n_boot: int = 2000,
+    alpha: float = 0.05,
+    seed: int = 0,
+) -> tuple[float, float]:
+    """Блочный бутстреп среднего по произвольной метке блока (полугодие, календарный месяц): блоки
+    берутся с возвращением целиком, среднее взвешено по числу наблюдений в попавших блоках.
+    Меньше двух непустых блоков — (nan, nan), без отката к i.i.d."""
+    v = np.asarray(values, dtype=float)
+    b = np.asarray(blocks)
+    ok = ~np.isnan(v) & pd.notna(b)
+    v, b = v[ok], b[ok]
+    if len(v) < 2:
+        return (np.nan, np.nan)
+    g = pd.DataFrame({"v": v, "b": b}).groupby("b", sort=True)["v"]
+    sums = g.sum().to_numpy(dtype=float)
+    counts = g.count().to_numpy(dtype=float)
+    n = len(sums)
+    if n < 2:
+        return (np.nan, np.nan)
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, n, size=(n_boot, n))
+    means = sums[idx].sum(axis=1) / counts[idx].sum(axis=1)
+    return (float(np.quantile(means, alpha / 2)), float(np.quantile(means, 1 - alpha / 2)))
+
+
 def frequency_per_week(n_events: int, start: pd.Timestamp, end: pd.Timestamp) -> float:
     """События в неделю по календарной длине окна [start, end] включительно; end < start — NaN."""
     days = (pd.Timestamp(end) - pd.Timestamp(start)).days + 1

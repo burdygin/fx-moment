@@ -413,8 +413,9 @@ def monthly_baseline_table(
     Месяц с числом дней публикации меньше `MIN_MONTH_DAYS` отдаётся базе окна: месячная оценка по
     трём дням шумнее того, что она измеряет. Сколько раз так вышло — в `fallback_events`.
 
-    Интервал разницы выгод — бутстреп по событиям; события внутри месяца перекрываются горизонтом,
-    поэтому интервал оптимистичен, и это тот же оптимизм, что у остальных интервалов отчёта."""
+    Интервал разницы выгод — блочный бутстреп по полугодиям (`excess_diff_ci_*`, как в
+    `paired_pooled_both`); рядом — блочный бутстреп по календарным месяцам (`*_by_month`). Прежний
+    i.i.d.-бутстреп по событиям убран: события внутри месяца и полугодия перекрываются горизонтом."""
     rows: list[dict] = []
     for corridor, grp in result.signals.groupby("corridor"):
         rate = panel[corridor].dropna()
@@ -463,7 +464,11 @@ def monthly_baseline_table(
             excess_split = bf_ev - bf_split
             excess_month = bf_ev - bf_month
             diff = excess_month - excess_split
-            lo, hi = _ci(diff) if len(diff) >= 5 else (np.nan, np.nan)
+            if len(diff) >= 5:
+                lo, hi = metrics.block_bootstrap_ci_by(diff, split_ids.to_numpy())
+                lo_m, hi_m = metrics.block_bootstrap_ci_by(diff, months.to_numpy())
+            else:
+                lo = hi = lo_m = hi_m = np.nan
             rows.append(
                 {
                     "indicator": indicator,
@@ -480,6 +485,8 @@ def monthly_baseline_table(
                     "excess_diff_bps": float(np.nanmean(diff)),
                     "excess_diff_ci_lo": lo,
                     "excess_diff_ci_hi": hi,
+                    "excess_diff_ci_lo_by_month": lo_m,
+                    "excess_diff_ci_hi_by_month": hi_m,
                 }
             )
     return pd.DataFrame(rows).sort_values(["indicator", "corridor"]).reset_index(drop=True)
@@ -566,9 +573,7 @@ def _detrend_within_month(r: pd.Series, month: pd.PeriodIndex) -> pd.Series:
     return out
 
 
-def _weighted(
-    g: pd.DataFrame, column: str = "dev_from_month_mean_bps", weight: str = "n_days"
-) -> float:
+def _weighted(g: pd.DataFrame, column: str = "dev_from_month_mean_bps", weight: str = "n_days") -> float:
     """Среднее отклонение, взвешенное числом дней: у чисел 29–31 наблюдений меньше.
 
     Строки без значения выпадают вместе со своим весом: иначе числитель считался бы по одному
@@ -675,12 +680,12 @@ def paired_pooled_comparison(
         sa, sb = a[idx].sum(axis=1), b[idx].sum(axis=1)
         ok = (sa[:, 1] > 0) & (sb[:, 1] > 0)
         diff = sb[ok, 0] / sb[ok, 1] - sa[ok, 0] / sa[ok, 1]
-        lo, hi = (np.percentile(diff, [2.5, 97.5]) if ok.sum() > 1 else (np.nan, np.nan))
+        lo, hi = np.percentile(diff, [2.5, 97.5]) if ok.sum() > 1 else (np.nan, np.nan)
         idx_b = rng_benefit.integers(0, len(keys), (n_boot, len(keys)))
         sa, sb = a[idx_b].sum(axis=1), b[idx_b].sum(axis=1)
         okb = (sa[:, 2] > 0) & (sb[:, 2] > 0)
         bdiff = sb[okb, 3] / sb[okb, 2] - sa[okb, 3] / sa[okb, 2]
-        blo, bhi = (np.percentile(bdiff, [2.5, 97.5]) if okb.sum() > 1 else (np.nan, np.nan))
+        blo, bhi = np.percentile(bdiff, [2.5, 97.5]) if okb.sum() > 1 else (np.nan, np.nan)
         rows.append(
             {
                 "indicator": indicator or "all",
@@ -1340,9 +1345,7 @@ def _analysis_readme(
         "regret_share",
         "rub_per_transfer",
     ]
-    cw_all = (
-        cwin[(cwin["corridor"] == "all") & (cwin["persona"] == "all")][cw_cols] if len(cwin) else cwin
-    )
+    cw_all = cwin[(cwin["corridor"] == "all") & (cwin["persona"] == "all")][cw_cols] if len(cwin) else cwin
     cw_push = (
         cwin[(cwin["strategy"] == "push") & (cwin["persona"] == "all")][["corridor", *cw_cols[1:]]]
         if len(cwin)
@@ -1535,7 +1538,8 @@ def _analysis_readme(
         "месяц, выбирает день внутри месяца, и его альтернатива — типичный день ЭТОГО месяца. Две базы "
         "отвечают на разные вопросы, и обе стоят в отчёте: месячная — «попали ли мы в удачный день», "
         "оконная — «выиграл ли клиент за полугодие». `excess_diff_*` — насколько выгода растёт при "
-        "переходе на месячную базу, с бутстреп-интервалом по событиям.",
+        "переходе на месячную базу: интервал по полугодиям (`excess_diff_ci_*`, как в "
+        "`paired_pooled_both`) и рядом по календарным месяцам (`*_by_month`).",
         "",
         _md(monthly) if len(monthly) else "нет данных",
         "",
@@ -1699,6 +1703,8 @@ def _analysis_readme(
         "до разворота, бп (> 0 — ожидание стоило денег); `share_regret_gt_tol` — доля пар с сожалением "
         "больше рабочего допуска 25 бп; `paired_share` — доля разворотов, перед которыми такой `BUY_NOW` "
         "был. `pairing` — по событиям индикаторов (`events`) или по отправленным пушам потока (`stream`). "
+        "Интервал среднего сожаления — блочный бутстреп по полугодиям (`regret_ci_*`, держит пять "
+        "коридоров полугодия вместе) и рядом по календарным месяцам (`*_by_month`). "
         "Прогнозные прочтения рядом, чтобы монетку не прятать: `*_fwd` — через 20 дней курс не ниже (как "
         "в матрице), `*_rest_of_month` — сегодня не хуже среднего оставшихся дней месяца; базы — по всем "
         "дням окна события.",

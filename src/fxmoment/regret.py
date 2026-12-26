@@ -34,6 +34,8 @@ COLUMNS = [
     "regret_mean_bps",
     "regret_ci_lo",
     "regret_ci_hi",
+    "regret_ci_lo_by_month",
+    "regret_ci_hi_by_month",
     "share_regret_positive",
     "share_regret_gt_tol",
     "hit_fwd",
@@ -108,8 +110,15 @@ def _sums(
 
 
 def _row(corridor: str, pairing: str, pairs: pd.DataFrame, fwd: tuple, rest: tuple) -> dict:
-    reg = pairs.loc[pairs["paired"], "regret_bps"].to_numpy(dtype=float)
-    lo, hi = metrics.bootstrap_ci(reg) if len(reg) >= MIN_CI_EVENTS else (np.nan, np.nan)
+    paired = pairs.loc[pairs["paired"]]
+    reg = paired["regret_bps"].to_numpy(dtype=float)
+    if len(reg) >= MIN_CI_EVENTS:
+        splits_arr = paired["split"].to_numpy()
+        months_arr = pd.DatetimeIndex(paired["reversal_date"]).to_period("M").to_numpy()
+        lo, hi = metrics.block_bootstrap_ci_by(reg, splits_arr)
+        lo_m, hi_m = metrics.block_bootstrap_ci_by(reg, months_arr)
+    else:
+        lo = hi = lo_m = hi_m = np.nan
     hs, bs, n = fwd
     rs, rbs, rn = rest
     return {
@@ -118,13 +127,13 @@ def _row(corridor: str, pairing: str, pairs: pd.DataFrame, fwd: tuple, rest: tup
         "n_reversal": int(len(pairs)),
         "n_paired": int(len(reg)),
         "paired_share": float(len(reg) / len(pairs)) if len(pairs) else np.nan,
-        "days_since_buy_median": float(pairs.loc[pairs["paired"], "days_since_buy"].median())
-        if len(reg)
-        else np.nan,
+        "days_since_buy_median": float(paired["days_since_buy"].median()) if len(reg) else np.nan,
         "regret_median_bps": float(np.median(reg)) if len(reg) else np.nan,
         "regret_mean_bps": float(reg.mean()) if len(reg) else np.nan,
         "regret_ci_lo": lo,
         "regret_ci_hi": hi,
+        "regret_ci_lo_by_month": lo_m,
+        "regret_ci_hi_by_month": hi_m,
         "share_regret_positive": float((reg > 0).mean()) if len(reg) else np.nan,
         "share_regret_gt_tol": float((reg > REGRET_THRESHOLD_BPS).mean()) if len(reg) else np.nan,
         "hit_fwd": hs / n if n else np.nan,
@@ -169,6 +178,7 @@ def reversal_regret_table(
             t1 = t1[t1.isin(rate.index)].sort_values()
             t0 = pd.DatetimeIndex(pd.to_datetime(buy.loc[buy["corridor"] == corridor, "date"]))
             pairs = pair_reversals(rate, t1, t0, k)
+            pairs["split"] = pd.Series(pairs["reversal_date"]).map(sod).to_numpy()
             fwd = _sums(t1, hit_h, sod, _base_by_split(hit_h, splits))
             rest = _sums(t1, hit_rest, sod, _base_by_split(hit_rest, splits))
             rows.append(_row(str(corridor), pairing, pairs, fwd, rest))
